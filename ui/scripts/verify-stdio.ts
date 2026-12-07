@@ -17,8 +17,8 @@ import { installStdioGuard, writeConsole } from "../electron/stdio-guard.ts";
 const UI = join(import.meta.dirname, "..");
 
 /**
- * 子进程模式：先把首行写进管道，再与父进程握手 —— 只有父进程确认读端已真正 close，
- * 才放行后续写入。这样「首行成功、随后 EPIPE」是确定时序，不靠 sleep 猜。
+ * 子进程模式：先用 stdout.write 把首行写进管道（以完成回调为准），再与父进程握手 ——
+ * 只有父进程确认读端已真正 close，才放行后续写入。这样「首行写成功、随后 EPIPE」是确定时序。
  */
 const mode = process.argv[2];
 
@@ -31,9 +31,7 @@ if (mode === "--child" || mode === "--control") {
 function runChildMode(flag: string) {
   // --child 装护栏；--control 不装，用来反向自证这个场景确实会炸。
   const state = flag === "--child" ? installStdioGuard() : null;
-
-  // 首行在握手前写，保证它确实发生在断管之前；写不写得进去不重要，握手只认「调用已发生」。
-  console.log("pipe-probe");
+  const hasChannel = Boolean(process.channel);
 
   const start = () => {
     let n = 0;
@@ -54,11 +52,14 @@ function runChildMode(flag: string) {
     }, 10);
   };
 
-  // 有 IPC 时由父进程在「读端真的 close 之后」发 go；没有 IPC（手工跑）就立即开始。
-  if (process.channel) process.on("message", (msg: string) => { if (msg === "go") start(); });
-  else start();
+  // 有 IPC 时由父进程在「读端真的 close 之后」发 go；没有 IPC（手工跑）在首行写完后立即开始。
+  if (hasChannel) process.on("message", (msg: string) => { if (msg === "go") start(); });
 
-  process.send?.("probe-done");
+  // 握手只认 stdout.write 的完成回调：IPC 消息本身不代表首行已经写进管道。
+  process.stdout.write("pipe-probe\n", () => {
+    if (hasChannel) process.send?.("probe-done");
+    else start();
+  });
 }
 
 interface ChildResult {
