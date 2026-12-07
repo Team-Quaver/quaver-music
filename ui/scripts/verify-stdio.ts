@@ -16,31 +16,49 @@ import { installStdioGuard, writeConsole } from "../electron/stdio-guard.ts";
 
 const UI = join(import.meta.dirname, "..");
 
-/** 子进程模式：先同步写一行，让 stdout 管道进入「有读者」状态；父进程随即 destroy 读端。 */
+/**
+ * 子进程模式：先把首行写进管道，再与父进程握手 —— 只有父进程确认读端已真正 close，
+ * 才放行后续写入。这样「首行成功、随后 EPIPE」是确定时序，不靠 sleep 猜。
+ */
 const mode = process.argv[2];
 
 if (mode === "--child" || mode === "--control") {
-  // --child 装护栏；--control 不装，用来反向自证这个场景确实会炸。
-  const state = mode === "--child" ? installStdioGuard() : null;
-
-  console.log("pipe-probe");
-
-  let n = 0;
-
-  const timer = setInterval(() => {
-    if (state) writeConsole(state, "log", `line ${n}`);
-    else console.log(`line ${n}`);
-
-    n += 1;
-
-    if (n >= 20) {
-      clearInterval(timer);
-      process.stderr.write(`survived ${n}\n`);
-      process.exit(0);
-    }
-  }, 10);
+  runChildMode(mode);
 } else {
   await checkAll();
+}
+
+function runChildMode(flag: string) {
+  // --child 装护栏；--control 不装，用来反向自证这个场景确实会炸。
+  const state = flag === "--child" ? installStdioGuard() : null;
+
+  // 首行在握手前写，保证它确实发生在断管之前；写不写得进去不重要，握手只认「调用已发生」。
+  console.log("pipe-probe");
+
+  const start = () => {
+    let n = 0;
+
+    const timer = setInterval(() => {
+      if (state) writeConsole(state, "log", `line ${n}`);
+      else console.log(`line ${n}`);
+
+      n += 1;
+
+      if (n >= 20) {
+        clearInterval(timer);
+        // 不用 process.exit()：它不等 pipe 的异步写完成，stderr 的「survived」可能丢掉。
+        // 写进流、断开 IPC，让事件循环清空后自然退出。
+        process.stderr.write(`survived ${n}\n`);
+        process.disconnect?.();
+      }
+    }, 10);
+  };
+
+  // 有 IPC 时由父进程在「读端真的 close 之后」发 go；没有 IPC（手工跑）就立即开始。
+  if (process.channel) process.on("message", (msg: string) => { if (msg === "go") start(); });
+  else start();
+
+  process.send?.("probe-done");
 }
 
 interface ChildResult {
@@ -49,25 +67,43 @@ interface ChildResult {
   stderr: string;
 }
 
-/** 起一个子进程并在它写完第一行后掐掉 stdout 读端。 */
+/** 起一个子进程：等它报首行写完 → 关 stdout 读端 → 等 fd 关闭 → 再放行后续写。 */
 function runChild(flag: string): Promise<ChildResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [import.meta.filename, flag], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [import.meta.filename, flag], {
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+    });
+
+    const { stdout, stderr: childErr } = child;
+
+    if (!stdout || !childErr) {
+      reject(new Error(`${flag} 的 stdio 没有按 pipe 建好`));
+
+      return;
+    }
+
     let stderr = "";
 
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string) => { stderr += chunk; });
-
-    // 与 issue 现场同形：读端消失。子进程随后的每一次 console 写都会拿到 EPIPE。
-    child.stdout.destroy();
+    childErr.setEncoding("utf8");
+    childErr.on("data", (chunk: string) => { stderr += chunk; });
 
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       reject(new Error(`${flag} 子进程 5s 未退出`));
     }, 5_000);
 
+    // 握手：首行已经写进 pipe 后，child 才发 probe-done；父进程收到后才关读端。
+    child.once("message", (msg: string) => {
+      if (msg !== "probe-done") return;
+
+      // close 在 fd 真的关掉之后触发；此时再发 go，「下一次写 = EPIPE」才是确定的。
+      stdout.once("close", () => { child.send("go"); });
+      stdout.destroy();
+    });
+
     child.once("error", (e) => { clearTimeout(timer); reject(e); });
-    child.once("exit", (code, signal) => { clearTimeout(timer); resolve({ code, signal, stderr }); });
+    // close（不是 exit）：stdio 全部关闭后才触发，stderr 最后一段不会丢。
+    child.once("close", (code, signal) => { clearTimeout(timer); resolve({ code, signal, stderr }); });
   });
 }
 
@@ -129,5 +165,6 @@ async function checkAll() {
 
   console.log(`\n${fail === 0 ? "✅" : "❌"} verify-stdio: ${pass} 通过 / ${fail} 失败`);
 
-  process.exit(fail === 0 ? 0 : 1);
+  // 进程自然退出：process.exit() 会抢在 stdout 的异步写前面，把最后的汇总行截掉。
+  process.exitCode = fail === 0 ? 0 : 1;
 }
