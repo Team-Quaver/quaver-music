@@ -62,9 +62,12 @@ function runChildMode(flag: string) {
   process.stdout.write("pipe-probe\n", (err?: Error | null) => {
     // 首行就没写成功 = 测试前提不成立（不是「断管后的 EPIPE」），如实失败而不是继续。
     if (err) {
-      process.stderr.write(`probe-failed ${String(err)}\n`);
-      process.disconnect?.();
       process.exitCode = 1;
+
+      // 与成功路径同一套 I/O 生命周期：等 stderr 写完再断开 IPC。
+      process.stderr.write(`probe-failed ${String(err)}\n`, () => {
+        process.disconnect?.();
+      });
 
       return;
     }
