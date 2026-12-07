@@ -56,7 +56,16 @@ function runChildMode(flag: string) {
   if (hasChannel) process.on("message", (msg: string) => { if (msg === "go") start(); });
 
   // 握手只认 stdout.write 的完成回调：IPC 消息本身不代表首行已经写进管道。
-  process.stdout.write("pipe-probe\n", () => {
+  process.stdout.write("pipe-probe\n", (err?: Error | null) => {
+    // 首行就没写成功 = 测试前提不成立（不是「断管后的 EPIPE」），如实失败而不是继续。
+    if (err) {
+      process.stderr.write(`probe-failed ${String(err)}\n`);
+      process.disconnect?.();
+      process.exitCode = 1;
+
+      return;
+    }
+
     if (hasChannel) process.send?.("probe-done");
     else start();
   });
@@ -127,7 +136,7 @@ async function checkAll() {
   const guarded = await runChild("--child");
 
   check("装护栏后子进程存活", guarded.code === 0 && guarded.signal === null,
-    `code=${guarded.code} signal=${guarded.signal}`);
+    `code=${guarded.code} signal=${guarded.signal}${guarded.stderr ? ` stderr=${guarded.stderr.trim()}` : ""}`);
   check("子进程跑满 20 次 console 写（日志故障不打断主流程）",
     guarded.stderr.includes("survived 20"), guarded.stderr.trim());
 
