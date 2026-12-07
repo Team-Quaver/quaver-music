@@ -37,6 +37,8 @@ import { dismissSplash, loadSplash } from "./splash.ts";
 // 应用页面的 CSP：主进程给本机 origin 的响应统一贴头（策略文本与理由见 csp.ts 模块头）
 import { installAppCsp } from "./csp.ts";
 import { installStreamGuard } from "./stream-guard.ts";
+// stdout/stderr 断管护栏：读端消失后的 EPIPE 不许升级成异常（否则 log → console → log 无限递归）
+import { installStdioGuard, writeConsole } from "./stdio-guard.ts";
 // Linux 桌面集成（<app_id>.desktop 身份文件 + hicolor 图标）：各桌面/门户按 app_id 反查
 // 桌面文件取图标，AppImage 裸跑没人代劳，打包态必须自己装（模块头有完整链路说明）；
 // 开发态不自装、只清掉历史开发态条目（removeDevManagedDesktopEntry），免得污染启动器
@@ -67,6 +69,10 @@ import { createRequire } from "node:module";
 
 const PKG_META = createRequire(import.meta.url)("../package.json");
 
+// ——— stdout/stderr 断管护栏 ———
+// 必须尽早安装：启动早期任何一条 console 写都不能把进程带进异常路径（issue #43）。
+const stdio = installStdioGuard();
+
 // ——— 配置根目录 ———
 // Linux ~/.config/quaver-music ｜ Windows %AppData%/Quaver Music ｜ macOS Application Support。
 // 必须在任何 app.getPath("userData") 之前落定：AppImage 每次挂载点都不同，不把 userData 钉死，
@@ -79,7 +85,7 @@ try {
   app.setPath("userData", CONFIG_DIR);
 } catch (e) {
   configDirOk = false;
-  console.error("[quaver] 配置目录不可用，回退 Electron 默认 userData:", String(e));
+  writeConsole(stdio, "error", `[quaver] 配置目录不可用，回退 Electron 默认 userData: ${String(e)}`);
 }
 
 // 打包态 asar 不可写，日志落配置目录；配置目录不可用则退回 Electron 默认 userData。
@@ -107,7 +113,8 @@ const log = (...a: unknown[]) => {
     appendFileSync(LOG, s + "\n");
   } catch {}
 
-  console.log(s);
+  // 落盘是主路径；console 只是附加输出，断管 / 同步抛错都不能升级成异常（issue #43）。
+  writeConsole(stdio, "log", s);
 };
 
 // ——— Crotchet 调试模式 ———
@@ -274,9 +281,24 @@ const STABLE_PORT = 4174;
 // 兜底护栏：主进程任何未捕获异常/未处理 rejection 都会让 Electron 弹
 // 「A JavaScript error occurred in the main process」并可能带走整个应用 —— 一次后台网络
 // 中断不该炸掉正在放歌的窗口。这里只记账不退场；真出问题时看日志定位，而不是让用户点 Ok。
-process.on("uncaughtException", (e) => log("[quaver] uncaught exception:", e.stack ?? String(e)));
+// 处理器必须防重入：记账路径自己再抛异常时不能再回到 log（那是 issue #43 的递归后半段）。
+let loggingFatal = false;
 
-process.on("unhandledRejection", (r) => log("[quaver] unhandled rejection:", r instanceof Error ? r.stack ?? r.message : String(r)));
+function logFatal(label: string, cause: Error | string) {
+  if (loggingFatal) return;
+
+  loggingFatal = true;
+
+  try {
+    log(label, cause instanceof Error ? cause.stack ?? cause.message : cause);
+  } catch {} finally {
+    loggingFatal = false;
+  }
+}
+
+process.on("uncaughtException", (e) => logFatal("[quaver] uncaught exception:", e));
+
+process.on("unhandledRejection", (r) => logFatal("[quaver] unhandled rejection:", r instanceof Error ? r : String(r)));
 
 let win: BrowserWindow | null = null;
 let cachedUrl: string | null = null; // preview 服务器只起一次；CSD/SSD 重建窗口时复用
