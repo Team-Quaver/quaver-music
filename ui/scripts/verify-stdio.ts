@@ -45,9 +45,12 @@ function runChildMode(flag: string) {
       if (n >= 20) {
         clearInterval(timer);
         // 不用 process.exit()：它不等 pipe 的异步写完成，stderr 的「survived」可能丢掉。
-        // 写进流、断开 IPC，让事件循环清空后自然退出。
-        process.stderr.write(`survived ${n}\n`);
-        process.disconnect?.();
+        // 等写完成回调再断开 IPC；写失败就如实给非零退出码。
+        process.stderr.write(`survived ${n}\n`, (err?: Error | null) => {
+          if (err) process.exitCode = 1;
+
+          process.disconnect?.();
+        });
       }
     }, 10);
   };
