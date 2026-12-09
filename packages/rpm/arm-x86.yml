@@ -9,5 +9,6 @@ rpm:
     - pipewire
   artifactName: Quaver-${version}-${arch}.rpm
   fpm:
+    - ../packages/linux/red.0w0.quaver.metainfo.xml=/usr/share/metainfo/red.0w0.quaver.metainfo.xml
     - --rpm-rpmbuild-define
     - _build_id_links none

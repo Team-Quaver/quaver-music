@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>red._0w0.quaver</id>
+  <name>Quaver Music</name>
+  <summary>第三方 QQ 音乐客户端</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <developer>
+    <name translate="no">ne0w0r1d</name>
+  </developer>
+  <url type="homepage">https://github.com/team-quaver/quaver-music</url>
+  <launchable type="desktop-id">red._0w0.quaver.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <description>
+    <p>Quaver 是一款现代、流畅、跨平台的第三方 QQ 音乐客户端，支持本地播放列表、歌词、桌面歌词与系统媒体控制。</p>
+  </description>
+  <releases/>
+</component>

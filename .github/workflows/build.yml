@@ -754,11 +754,17 @@ jobs:
           if ! grep -qE '^Architecture: (amd64|arm64)$' <<< "$ctrl"; then
             echo "::error::deb 架构异常"; printf '%s\n' "$ctrl"; exit 1
           fi
+          if ! dpkg-deb -c "$deb" | grep -q 'usr/share/metainfo/red\.0w0\.quaver\.metainfo\.xml'; then
+            echo "::error::deb 缺少 AppStream Metainfo"; exit 1
+          fi
 
           rpm=$(ls release/Quaver-*.rpm)
           req=$(rpm -qp --requires "$rpm" | grep -vE '^(rpmlib\(|/bin/sh$)' | sort | paste -sd, -)
           if [ "$req" != 'ffmpeg,mpv,pipewire' ]; then
             echo "::error::rpm 依赖不是 mpv + ffmpeg + pipewire：$req"; exit 1
+          fi
+          if ! rpm -qpl "$rpm" | grep -qx '/usr/share/metainfo/red.0w0.quaver.metainfo.xml'; then
+            echo "::error::rpm 缺少 AppStream Metainfo"; exit 1
           fi
           # /usr/lib/.build-id/* 是 rpmbuild 的 find-debuginfo 后处理塞进来的链接器元数据，
           # 不是我们的载荷。我们随包的是 Electron 官方二进制，任何两个 Electron 包
@@ -777,7 +783,7 @@ jobs:
           if [ "$pdep" != 'ffmpeg,mpv,pipewire' ]; then
             echo "::error::pacman 依赖不是 mpv + ffmpeg + pipewire：$pdep"; exit 1
           fi
-          echo "OK: deb/rpm/pacman depends = mpv + ffmpeg + pipewire"
+          echo "OK: deb/rpm/pacman depends = mpv + ffmpeg + pipewire；deb/rpm 带 AppStream Metainfo"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -1073,6 +1079,9 @@ jobs:
             if ! grep -qx "Architecture: ${deb_arch}" <<< "$ctrl"; then
               echo "::error::${deb_arch} deb 架构异常"; printf '%s\n' "$ctrl"; exit 1
             fi
+            if ! dpkg-deb -c "$deb" | grep -q 'usr/share/metainfo/red\.0w0\.quaver\.metainfo\.xml'; then
+              echo "::error::${deb_arch} deb 缺少 AppStream Metainfo"; exit 1
+            fi
           done
 
           rpm=$(ls release/Quaver-*-loongarch64.rpm)
@@ -1081,13 +1090,16 @@ jobs:
           if [ "$req" != 'ffmpeg,mpv,pipewire' ]; then
             echo "::error::rpm 依赖不是 mpv + ffmpeg + pipewire：$req"; exit 1
           fi
+          if ! rpm -qpl "$rpm" | grep -qx '/usr/share/metainfo/red.0w0.quaver.metainfo.xml'; then
+            echo "::error::rpm 缺少 AppStream Metainfo"; exit 1
+          fi
           buildid=$(rpm -qpl "$rpm" | grep -E '^/usr/lib/\.build-id(/|$)' || true)
           if [ -n "$buildid" ]; then
             echo "::error::rpm 里混进了 /usr/lib/.build-id"
             printf '%s\n' "$buildid"
             exit 1
           fi
-          echo "OK: loong64 deb/rpm metadata"
+          echo "OK: loong64 deb/rpm metadata + AppStream Metainfo"
 
       - uses: actions/upload-artifact@v7
         with:

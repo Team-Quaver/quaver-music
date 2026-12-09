@@ -48,34 +48,11 @@ modules:
         exec zypak-wrapper.sh /app/quaver/red.0w0.quaver "$@"
         WRAPPER
         chmod 755 /app/bin/quaver
+      # Desktop 与 AppStream Metainfo 都独立成文件放在 packages/flatpak/，manifest 只负责安装。
       # Flatpak 的 app-id 段不能以数字开头，所以导出名用 red._0w0.quaver；
       # StartupWMClass 仍保持应用本体的 red.0w0.quaver，不改主进程。
-      - |
-        sed -e "s/^Icon=red\.0w0\.quaver$/Icon=red._0w0.quaver/" \
-          quaver/packages/linux/red.0w0.quaver.desktop \
-          > /app/share/applications/red._0w0.quaver.desktop
-        chmod 644 /app/share/applications/red._0w0.quaver.desktop
-      - |
-        cat > /app/share/metainfo/red._0w0.quaver.metainfo.xml <<'XML'
-        <?xml version="1.0" encoding="UTF-8"?>
-        <component type="desktop-application">
-          <id>red._0w0.quaver</id>
-          <name>Quaver Music</name>
-          <summary>第三方 QQ 音乐客户端</summary>
-          <metadata_license>CC0-1.0</metadata_license>
-          <project_license>AGPL-3.0-only</project_license>
-          <developer>
-            <name translate="no">ne0w0r1d</name>
-          </developer>
-          <url type="homepage">https://github.com/team-quaver/quaver-music</url>
-          <launchable type="desktop-id">red._0w0.quaver.desktop</launchable>
-          <content_rating type="oars-1.1"/>
-          <description>
-            <p>Quaver 是一款现代、流畅、跨平台的第三方 QQ 音乐客户端，支持本地播放列表、歌词、桌面歌词与系统媒体控制。</p>
-          </description>
-          <releases/>
-        </component>
-        XML
+      - install -Dm644 quaver/packages/flatpak/red._0w0.quaver.desktop /app/share/applications/red._0w0.quaver.desktop
+      - install -Dm644 quaver/packages/flatpak/red._0w0.quaver.metainfo.xml /app/share/metainfo/red._0w0.quaver.metainfo.xml
     sources:
       - type: dir
         path: ../..
