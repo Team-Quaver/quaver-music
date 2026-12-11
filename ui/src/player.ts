@@ -2683,6 +2683,16 @@ class Player {
     return flight;
   }
 
+  /** 写接口所需的数字 song_id + 读侧 song_type：行对象自带优先，否则回落红心预载回填的
+   *  lovedRef（专辑曲目等上下文不带数字 id 时）。评论等其它在线写能力共用同一解析口径。 */
+  resolveSongRef(song?: Song | null): { id: number; type: number } | null {
+    if (!song?.mid) return null;
+
+    if (song.id) return { id: song.id, type: song.type ?? 1 };
+
+    return this.lovedRef.get(song.mid) ?? null;
+  }
+
   /** 切换单曲收藏（红心）：乐观更新、失败回滚，返回写接口终态（null = 缺少 song_id 无从下手）。
    *  取消收藏同样走在线 unlike 接口，「我喜欢」缓存同步移出该曲。
    *  写确认后进滞后庇护名单并安排一次增量回源（syncLovedSoon）：拉一小窗与远端对账。 */

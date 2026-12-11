@@ -1,0 +1,147 @@
+/* Quaver — 歌曲评论弹窗（components/CommentsDialog.ts）
+   外壳复用共享的 .upd-overlay + .upd-dialog（玻璃底片 / 进出场 / reduced-motion 全白拿，
+   见 components/dialog.css），这里只补评论页自己的排版：顶部歌曲信息、热评/最新页签、
+   评论列表（圆形头像 / 昵称 / 内容 / 靠右点赞）、底部发表框。深浅色靠主题变量自适应。 */
+
+.cmt-overlay { /* z-index 85 由 .upd-overlay 提供（高于右键菜单 80 / NP 页 50，低于 toast 88） */ }
+
+.cmt-dialog {
+  width: min(620px, 94vw);
+  height: min(760px, 84vh);
+  padding: 16px 18px 14px;
+}
+
+/* —— 顶部：封面 + 歌曲信息 —— */
+.cmt-head { display: flex; align-items: center; gap: 12px; }
+.cmt-cover {
+  width: 58px; height: 58px; border-radius: 11px; object-fit: cover; flex: none;
+  background: var(--ph); box-shadow: inset 0 0 0 1px var(--line);
+}
+.cmt-cover-ph { display: grid; place-items: center; color: var(--ink2); font-size: 22px; }
+.cmt-headmeta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cmt-songtitle {
+  font-size: 16px; font-weight: 700; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cmt-sub { font-size: 12.5px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmt-source { font-size: 11.5px; color: var(--ink2); opacity: .82; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmt-close {
+  flex: none; width: 32px; height: 32px; border: 0; border-radius: 50%; padding: 0;
+  background: transparent; color: var(--ink2); font-size: 15px; cursor: pointer;
+  display: grid; place-items: center; transition: background .12s, color .12s;
+}
+.cmt-close:hover { background: var(--hover); color: var(--ink); }
+
+/* —— 热评 / 最新页签 —— */
+.cmt-tabbar {
+  display: flex; align-items: center; gap: 4px; margin: 12px 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+.cmt-tab {
+  position: relative; border: 0; background: transparent; color: var(--ink2);
+  font: inherit; font-size: 13.5px; cursor: pointer; padding: 7px 6px 8px;
+}
+.cmt-tab.on { color: var(--ink); font-weight: 600; }
+.cmt-tab.on::after {
+  content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px;
+  border-radius: 2px; background: var(--cvg-accent, var(--acc));
+}
+.cmt-total { margin-left: auto; padding-right: 2px; font-size: 11.5px; color: var(--ink2); }
+
+/* —— 评论列表 —— */
+.cmt-list { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 2px 8px; scrollbar-gutter: stable; }
+.cmt-item {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 13px 2px; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.cmt-item:last-child { border-bottom: 0; }
+.cmt-avatar {
+  width: 38px; height: 38px; border-radius: 50%; object-fit: cover; flex: none;
+  background: var(--ph); box-shadow: inset 0 0 0 1px var(--line);
+}
+.cmt-avatar-ph {
+  display: grid; place-items: center; color: var(--ink2); font-size: 15px; font-weight: 700;
+  background: var(--ph2);
+}
+.cmt-main { flex: 1; min-width: 0; }
+.cmt-nickrow { display: flex; align-items: baseline; gap: 8px; }
+.cmt-nick {
+  font-size: 13px; font-weight: 600; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cmt-self {
+  font-style: normal; font-size: 10px; margin-left: 5px; padding: 0 5px; border-radius: 6px;
+  background: color-mix(in srgb, var(--cvg-accent, var(--acc)) 18%, transparent);
+  color: var(--cvg-accent, var(--acc));
+}
+.cmt-time { flex: none; font-size: 11px; color: var(--ink2); }
+.cmt-text {
+  margin-top: 3px; font-size: 13.5px; line-height: 1.62; color: var(--ink);
+  white-space: pre-wrap; word-break: break-word;
+}
+.cmt-tools { margin-top: 5px; display: flex; gap: 16px; }
+.cmt-tool {
+  border: 0; background: transparent; color: var(--ink2); font: inherit; font-size: 11.5px;
+  cursor: pointer; padding: 0;
+}
+.cmt-tool:hover { color: var(--ink); }
+.cmt-danger:hover { color: #e05353; }
+
+/* 靠右点赞：图标在上、数在下；已赞用主题强调色（填充心形）。 */
+.cmt-like {
+  flex: none; align-self: flex-start; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  min-width: 34px; padding: 2px 0; border: 0; background: transparent; color: var(--ink2);
+  font: inherit; font-size: 11px; cursor: pointer; transition: color .12s;
+}
+.cmt-like:hover { color: var(--ink); }
+.cmt-like.on { color: var(--cvg-accent, var(--acc)); }
+.cmt-like.on .cmt-like-ic svg path { fill: currentColor; }
+.cmt-like-ic { display: grid; place-items: center; height: 16px; }
+.cmt-like-n { min-height: 12px; font-variant-numeric: tabular-nums; }
+
+/* 回复（子评论）：缩进进浅色块 */
+.cmt-sublist {
+  margin-top: 9px; padding: 9px 11px; border-radius: 10px; display: flex; flex-direction: column; gap: 9px;
+  background: color-mix(in srgb, var(--hover) 62%, transparent);
+}
+.cmt-item--sub { border-bottom: 0; padding: 0; gap: 8px; }
+.cmt-item--sub .cmt-avatar { width: 28px; height: 28px; }
+.cmt-item--sub .cmt-nick { font-size: 12px; }
+.cmt-item--sub .cmt-text { font-size: 12.5px; }
+.cmt-item--sub .cmt-like { min-width: 26px; font-size: 10px; }
+.cmt-item--sub .cmt-tools { margin-top: 3px; }
+
+/* —— 状态 / 加载更多 —— */
+.cmt-status { padding: 24px 10px; text-align: center; font-size: 12.5px; color: var(--ink2); }
+.cmt-end { opacity: .7; }
+.cmt-more, .cmt-retry {
+  margin-top: 4px; padding: 6px 18px; border-radius: 9px; border: 1px solid var(--line);
+  background: var(--card); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer;
+}
+.cmt-more:hover, .cmt-retry:hover { background: var(--hover); }
+
+/* —— 底部发表框 —— */
+.cmt-compose { border-top: 1px solid var(--line); padding-top: 10px; }
+.cmt-replyhint { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; font-size: 11.5px; color: var(--ink2); }
+.cmt-replyhint b { color: var(--ink); font-weight: 600; }
+.cmt-cancel-reply {
+  margin-left: auto; border: 0; background: transparent; color: var(--ink2);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.cmt-cancel-reply:hover { color: var(--ink); }
+.cmt-inputrow { display: flex; align-items: flex-end; gap: 8px; }
+.cmt-input {
+  flex: 1; min-height: 38px; max-height: 120px; resize: none; padding: 9px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink);
+  font: inherit; font-size: 13px; line-height: 1.5; outline: none; transition: border-color .12s;
+}
+.cmt-input:focus { border-color: color-mix(in srgb, var(--cvg-accent, var(--acc)) 55%, var(--line)); }
+.cmt-input::placeholder { color: var(--ink2); }
+.cmt-send { flex: none; height: 38px; padding: 0 18px; }
+
+/* 窄屏（窗口很矮 / 移动式布局）：封面缩小、列表最小高度让位 */
+@media (max-width: 520px), (max-height: 520px) {
+  .cmt-dialog { width: 96vw; height: 88vh; padding: 12px 13px 10px; }
+  .cmt-cover { width: 46px; height: 46px; }
+  .cmt-item { padding: 11px 2px; }
+}

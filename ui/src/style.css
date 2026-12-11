@@ -1470,6 +1470,21 @@ html[data-menu-glass="off"] .np-qpill { background: #14171f; border-color: #ffff
   transition: background .12s, color .12s;
 }
 .np-more:hover { background: #ffffff1f; color: #fff; }
+/* 评论入口（⋮ 左侧）：同 .np-more 的 30px 圆钮；右上角 99+ 计数角标。 */
+.np-comment {
+  position: relative; width: 30px; height: 30px; padding: 0;
+  border: 0; border-radius: 50%; background: transparent; color: #fffb;
+  display: grid; place-items: center; cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.np-comment:hover { background: #ffffff1f; color: #fff; }
+.np-comment-badge {
+  position: absolute; top: -3px; right: -3px; min-width: 15px; height: 15px; padding: 0 4px;
+  box-sizing: border-box; border-radius: 999px; background: #fa3e3e; color: #fff;
+  font-size: 9.5px; font-weight: 700; line-height: 15px; text-align: center;
+  pointer-events: none; box-shadow: 0 0 0 1.5px rgb(0 0 0 / .35);
+}
+.np-comment-badge[hidden] { display: none; }
 .np-menu {
   position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 5;
   min-width: 180px; padding: 6px; border-radius: 12px;
