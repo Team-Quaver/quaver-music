@@ -397,6 +397,19 @@ function buildItems(ctx: SongMenuContext): MenuItem[] {
   // 加入歌单是 QQ 在线歌单概念：本地/微云直链曲目没有这条通路
   if (!local && !direct) items.push({ label: "加入歌单", sub: () => playlistItems(ctx) });
 
+  // 歌曲评论：在线 QQ 曲目才有 globalComment 域的对象；本地/微云无数字 song_id，不展示。
+  // 弹窗按需动态 import（评论 UI + 样式不进菜单块 / 首屏闭包）。
+  if (!local && !direct) {
+    items.push({
+      label: "歌曲评论",
+      note: "热评 / 点赞 / 回复",
+      run: async () => {
+        const { showCommentsDialog } = await import("./CommentsDialog");
+        await showCommentsDialog(song, location.hash);
+      },
+    });
+  }
+
   if (ctx.playlist?.removable) {
     items.push({
       label: "从歌单删除",
@@ -700,6 +713,18 @@ export function openPlayerCoverMenu(x: number, y: number, song: any, anchor?: HT
     disabled: !source,
     run: () => { if (source) jump(source); },
   });
+
+  // 歌曲评论：走带控制 / 正在播放页封面右键同源。播放来源取当前曲的队列来源。
+  if (!local && !direct) {
+    items.push({
+      label: "歌曲评论",
+      note: "热评 / 点赞 / 回复",
+      run: async () => {
+        const { showCommentsDialog } = await import("./CommentsDialog");
+        await showCommentsDialog(song, source);
+      },
+    });
+  }
 
   items.push({
     label: "复制",
