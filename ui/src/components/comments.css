@@ -111,6 +111,19 @@
 .cmt-item--sub .cmt-like { min-width: 26px; font-size: 10px; }
 .cmt-item--sub .cmt-tools { margin-top: 3px; }
 
+/* 子评论的「回复 @xx」与被回复人；回复串入口（查看全部 / 加载更多） */
+.cmt-replyto {
+  flex: 0 1 auto; min-width: 0; font-size: 11.5px; font-weight: 400; color: var(--ink2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cmt-replyto b { font-weight: 600; }
+.cmt-replies {
+  margin-top: 8px; padding: 2px 0; border: 0; background: transparent;
+  color: var(--cvg-accent, var(--acc)); font: inherit; font-size: 11.5px; cursor: pointer;
+}
+.cmt-replies:hover { text-decoration: underline; }
+.cmt-replies-state { margin-top: 8px; font-size: 11.5px; color: var(--ink2); }
+
 /* —— 状态 / 加载更多 —— */
 .cmt-status { padding: 24px 10px; text-align: center; font-size: 12.5px; color: var(--ink2); }
 .cmt-end { opacity: .7; }

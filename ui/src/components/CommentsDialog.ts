@@ -2,15 +2,16 @@
 //
 // 结构（自上而下）：歌曲封面 + 歌曲信息（名字 / 歌手 / 所属专辑 / 播放来源）→ 热评·最新切换 →
 // 评论列表（头像圆形 / 昵称 / 内容 / 靠右点赞）→ 底部发表框（支持回复）。
-// 互动：点赞（乐观更新 + 失败回滚）、回复、删除自己的评论、分页加载更多。
+// 互动：点赞（乐观更新 + 失败回滚）、回复、删除自己的评论、分页加载更多；
+// 子评论：列表接口只带 1 条预览，「查看全部 N 条回复」再走 GetReplyCommentList 补全整串。
 //
 // 本模块只在点开评论时动态 import（CommentsDialog 与 comments.css 都不进首屏闭包）。
 import { coverUrl, songTitle, songArtists } from "../lib/api";
 import { queueSourceLabel } from "../lib/queue-source";
 import { toast } from "../lib/toast";
 import {
-  resolveSongId, fetchHotComments, fetchNewComments, fetchCommentCount,
-  addComment, setCommentPraise, deleteComment, formatCommentTime,
+  resolveSongId, fetchHotComments, fetchNewComments, fetchCommentReplies, fetchCommentCount,
+  addComment, setCommentPraise, deleteComment, formatCommentTime, REPLY_PAGE_SIZE,
   type CommentItem, type CommentPage,
 } from "../lib/comments";
 import "./dialog.css";
@@ -44,6 +45,26 @@ interface TabState {
 
 const newTabState = (): TabState => ({ items: [], page: 0, seq: "", hasMore: true, loaded: false, loading: false, error: "" });
 
+/**
+ * 单条评论的回复串状态。列表接口的 SubComments 只是预览（常只有 1 条、且没有
+ * 发布时间 / 被回复人），用户点开时才用 GetReplyCommentList 拉完整串。
+ */
+interface ReplyState {
+  page: number;
+  /** 上一页最后一条 SeqNo（续页游标；首页为空串） */
+  seq: string;
+  /** 上次加载时持有的评论对象；整页重载换了对象就据此重头拉 */
+  ref: CommentItem | null;
+  hasMore: boolean;
+  loaded: boolean;
+  loading: boolean;
+  error: string;
+}
+
+const newReplyState = (): ReplyState => ({
+  page: 0, seq: "", ref: null, hasMore: true, loaded: false, loading: false, error: "",
+});
+
 let active: { overlay: HTMLElement; close: () => void } | null = null;
 
 /** 关闭当前评论弹窗（若开着）。 */
@@ -68,9 +89,11 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
   const sourceLabel = queueSourceLabel(String(sourceHash ?? location.hash ?? ""));
 
   const tabs: Record<"hot" | "new", TabState> = { hot: newTabState(), new: newTabState() };
+  const replyStates = new Map<string, ReplyState>();
   let tab: "hot" | "new" = "hot";
   let total = 0;
-  let replyTo: { id: string; nick: string } | null = null;
+  // rootId 只在回复子评论时有用：刷新整串回复要回到它所属的顶级评论。
+  let replyTo: { id: string; nick: string; rootId: string } | null = null;
   let sending = false;
 
   const overlay = document.createElement("div");
@@ -127,20 +150,52 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
     return `<span class="cmt-avatar cmt-avatar-ph">${esc((c.nick || "?").trim().slice(0, 1).toUpperCase() || "?")}</span>`;
   }
 
-  function itemHtml(c: CommentItem, depth: number): string {
-    const sub = c.sub.map((x) => itemHtml(x, depth + 1)).join("");
-    const nickname = c.isSelf ? `${esc(c.nick)}<i class="cmt-self">我</i>` : esc(c.nick);
+  /** 回复串入口：列表只给预览，点开才补全；已加载后仍可继续翻页。 */
+  function repliesToggleHtml(c: CommentItem): string {
+    const st = replyStates.get(c.id);
 
-    return `<div class="cmt-item${depth > 0 ? " cmt-item--sub" : ""}" data-id="${esc(c.id)}">
+    if (st?.loading) return `<div class="cmt-replies-state">回复加载中…</div>`;
+
+    if (st?.error) {
+      return `<div class="cmt-replies-state">${esc(st.error)} <button class="cmt-tool" type="button" data-act="replies" data-id="${esc(c.id)}">重试</button></div>`;
+    }
+
+    // 状态里的对象与当前 DOM 副本共享同一份 sub 才算「已加载」；整页重载后
+    // 新对象只带预览，应退回「查看全部」，否则会拿旧游标接在新对象上。
+    const live = !!st?.loaded && !!st.ref && (c === st.ref || c.sub === st.ref.sub);
+
+    if (live && st) {
+      if (!st.hasMore) return "";
+      const rest = Math.max(0, c.replyCnt - c.sub.length);
+
+      return `<button class="cmt-replies" type="button" data-act="replies" data-id="${esc(c.id)}">加载更多回复${rest > 0 ? `（${fmtCount(rest)}）` : ""}</button>`;
+    }
+
+    // 预览条目没有发布时间 / 被回复人，哪怕条数刚好相等也值得点开换成完整数据。
+    const n = Math.max(c.replyCnt, c.sub.length);
+
+    if (n <= 0) return "";
+    const label = c.sub.length ? `查看全部 ${fmtCount(n)} 条回复` : `查看 ${fmtCount(n)} 条回复`;
+
+    return `<button class="cmt-replies" type="button" data-act="replies" data-id="${esc(c.id)}">${label}</button>`;
+  }
+
+  function itemHtml(c: CommentItem, depth: number, rootId: string): string {
+    const sub = c.sub.map((x) => itemHtml(x, depth + 1, rootId)).join("");
+    const nickname = c.isSelf ? `${esc(c.nick)}<i class="cmt-self">我</i>` : esc(c.nick);
+    const replyTo = depth > 0 && c.replyTo ? `<span class="cmt-replyto">回复 <b>@${esc(c.replyTo)}</b></span>` : "";
+
+    return `<div class="cmt-item${depth > 0 ? " cmt-item--sub" : ""}" data-id="${esc(c.id)}" data-root="${esc(rootId)}">
       ${avatarHtml(c)}
       <div class="cmt-main">
-        <div class="cmt-nickrow"><span class="cmt-nick">${nickname}</span><span class="cmt-time">${esc(formatCommentTime(c.time))}</span></div>
+        <div class="cmt-nickrow"><span class="cmt-nick">${nickname}</span>${replyTo}<span class="cmt-time">${esc(formatCommentTime(c.time))}</span></div>
         <div class="cmt-text">${esc(c.content)}</div>
         <div class="cmt-tools">
-          <button class="cmt-tool" type="button" data-act="reply" data-id="${esc(c.id)}" data-nick="${esc(c.nick)}">回复</button>
-          ${c.isSelf ? `<button class="cmt-tool cmt-danger" type="button" data-act="del" data-id="${esc(c.id)}">删除</button>` : ""}
+          <button class="cmt-tool" type="button" data-act="reply" data-id="${esc(c.id)}" data-nick="${esc(c.nick)}" data-root="${esc(rootId)}">回复</button>
+          ${c.isSelf ? `<button class="cmt-tool cmt-danger" type="button" data-act="del" data-id="${esc(c.id)}" data-root="${esc(rootId)}">删除</button>` : ""}
         </div>
         ${sub ? `<div class="cmt-sublist">${sub}</div>` : ""}
+        ${depth === 0 ? repliesToggleHtml(c) : ""}
       </div>
       <button class="cmt-like${c.praised ? " on" : ""}" type="button" data-act="like" data-id="${esc(c.id)}" data-praised="${c.praised ? 1 : 0}" data-num="${c.praiseNum}" aria-pressed="${c.praised}" title="点赞">
         <span class="cmt-like-ic">${HEART}</span>
@@ -182,7 +237,7 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
       body = statusHtml("还没有评论，来抢沙发吧");
     } else {
       body =
-        st.items.map((c) => itemHtml(c, 0)).join("")
+        st.items.map((c) => itemHtml(c, 0, c.id)).join("")
         + (st.hasMore
           ? (st.loading ? statusHtml("加载中…") : `<div class="cmt-status"><button class="cmt-more" type="button" data-act="more">加载更多评论</button></div>`)
           : (tab === "hot" && total > st.items.length
@@ -316,8 +371,88 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
   }
 
   // —— 回复 / 删除 / 发送 ——
-  function setReply(id: string, nick: string): void {
-    replyTo = { id, nick };
+  /**
+   * 同一首评论可能同时出现在「热评」与「最新」两个页签里（两份独立对象）。
+   * 回复串 / 回复数必须同步到所有副本，否则在一个页签点开、切到另一个页签
+   * 还是只有预览。当前页签排在最前，DOM 重绘读到的就是这份。
+   */
+  function itemsWithId(id: string): CommentItem[] {
+    const out: CommentItem[] = [];
+
+    const walk = (arr: CommentItem[]) => {
+      for (const c of arr) {
+        if (c.id === id) {
+          out.push(c);
+          continue;
+        }
+
+        walk(c.sub);
+      }
+    };
+
+    walk(tabs[tab].items);
+    walk(tab === "hot" ? tabs.new.items : tabs.hot.items);
+
+    return out;
+  }
+
+  /** 补全某条评论的回复串：首次替换预览，之后按游标续页。 */
+  async function loadReplies(id: string): Promise<void> {
+    const copies = itemsWithId(id);
+
+    if (!copies.length) return;
+    const st = replyStates.get(id) ?? newReplyState();
+    // 已经加载过的串跟着它当时那个对象走：整页重载会换成只带预览的新对象，
+    // 这时必须从第一页重拉，不能拿新对象的 1 条预览去接第 N 页。
+    const root = copies.find((c) => c === st.ref) ?? copies[0];
+
+    if (st.loading) return;
+
+    if (st.loaded && root !== st.ref) {
+      st.page = 0;
+      st.seq = "";
+      st.hasMore = true;
+      st.loaded = false;
+    }
+
+    st.loading = true;
+    st.error = "";
+    replyStates.set(id, st);
+    renderList(true);
+
+    const page = st.page + 1;
+
+    try {
+      const res = await fetchCommentReplies(id, page, st.seq);
+      const seen = new Set(st.loaded ? root.sub.map((x) => x.id) : []);
+      const added = res.comments.filter((x) => !seen.has(x.id));
+      const sub = st.loaded ? root.sub.concat(added) : res.comments;
+
+      for (const c of copies) c.sub = sub;
+      st.page = page;
+      st.seq = res.lastSeq || st.seq;
+      st.ref = root;
+      st.loaded = true;
+      // 上游 HasMore 并不可靠（实测末页常报 0、也有报 1 的），以首页 Total 为准；
+      // 拿不到 Total 时退化成「本页还有新增就继续」，重复页会因 added 为空自然停住。
+      const total = res.total > 0 ? res.total : root.replyCnt;
+
+      st.hasMore = added.length > 0
+        && (total > 0 ? sub.length < total : res.comments.length >= REPLY_PAGE_SIZE);
+
+      if (res.total > 0) {
+        for (const c of copies) c.replyCnt = Math.max(c.replyCnt, res.total);
+      }
+    } catch (e) {
+      st.error = `回复加载失败：${errText(e)}`;
+    } finally {
+      st.loading = false;
+      renderList(true);
+    }
+  }
+
+  function setReply(id: string, nick: string, rootId: string): void {
+    replyTo = { id, nick, rootId: rootId || id };
     replyHint.hidden = false;
     replyHint.innerHTML = `回复 <b>@${esc(nick)}</b> <button class="cmt-cancel-reply" type="button" data-act="cancel-reply" aria-label="取消回复">✕</button>`;
     input.focus();
@@ -329,12 +464,17 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
     replyHint.innerHTML = "";
   }
 
+  /** 原地摘除：不要重建其余评论对象，否则已加载的回复串状态（st.ref）会全部失联。 */
   function removeItem(id: string): void {
-    const strip = (arr: CommentItem[]): CommentItem[] =>
-      arr.flatMap((c) => (c.id === id ? [] : [{ ...c, sub: strip(c.sub) }]));
+    const strip = (arr: CommentItem[]): void => {
+      for (let i = arr.length - 1; i >= 0; i--) {
+        if (arr[i].id === id) arr.splice(i, 1);
+        else strip(arr[i].sub);
+      }
+    };
 
-    tabs.hot.items = strip(tabs.hot.items);
-    tabs.new.items = strip(tabs.new.items);
+    strip(tabs.hot.items);
+    strip(tabs.new.items);
   }
 
   async function doDelete(btn: HTMLButtonElement): Promise<void> {
@@ -346,6 +486,20 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
     try {
       await deleteComment(id);
       removeItem(id);
+
+      const rootId = btn.dataset.root ?? id;
+
+      if (rootId !== id) {
+        // 删的是一条回复：根评论的回复数同步减一（加载状态里的对象是同一个引用）。
+        for (const c of itemsWithId(rootId)) c.replyCnt = Math.max(0, c.replyCnt - 1);
+
+        const st = replyStates.get(rootId);
+
+        if (st?.loaded && st.ref) st.hasMore = st.ref.replyCnt > st.ref.sub.length;
+      } else {
+        replyStates.delete(id);
+      }
+
       renderList(true);
       toast("评论已删除");
       void refreshCount();
@@ -368,16 +522,36 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
     sendBtn.disabled = true;
 
     try {
-      await addComment(songId, content, replyTo?.id);
-      toast(replyTo ? "回复已发送" : "评论已发送");
+      const target = replyTo;
+
+      await addComment(songId, content, target?.id);
+      toast(target ? "回复已发送" : "评论已发送");
       input.value = "";
       input.style.height = "";
       clearReply();
-      // 切到「最新」展示刚发的评论，并刷新计数
-      tab = "new";
-      syncTabs();
-      tabs.new.loaded = false;
-      await loadTab("new", false);
+
+      if (target) {
+        // 回复不改变「最新」列表（回复只挂在根评论下）：留在当前页签，
+        // 回复数 +1；若这串已经全部展开，把「还有更多」放出（新回复排在末尾）。
+        const copies = itemsWithId(target.rootId);
+
+        if (copies.length) {
+          for (const c of copies) c.replyCnt += 1;
+          // 新回复排在回复串末尾：不重拉第一页（那会把已展开的页数退回去），
+          // 只把「还有更多」放出来，用户点一下就取到。
+          const st = replyStates.get(target.rootId);
+
+          if (st?.loaded) st.hasMore = true;
+          renderList(true);
+        }
+      } else {
+        // 新评论：切到「最新」展示刚发的这条，并刷新计数
+        tab = "new";
+        syncTabs();
+        tabs.new.loaded = false;
+        await loadTab("new", false);
+      }
+
       void refreshCount();
     } catch (e) {
       toast(errText(e), "err");
@@ -399,7 +573,9 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
 
     if (act === "like") { void handleLike(btn); return; }
 
-    if (act === "reply") { setReply(btn.dataset.id ?? "", btn.dataset.nick ?? ""); return; }
+    if (act === "reply") { setReply(btn.dataset.id ?? "", btn.dataset.nick ?? "", btn.dataset.root ?? ""); return; }
+
+    if (act === "replies") { void loadReplies(btn.dataset.id ?? ""); return; }
 
     if (act === "cancel-reply") { clearReply(); return; }
 

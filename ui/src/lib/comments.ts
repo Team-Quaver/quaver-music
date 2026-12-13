@@ -5,6 +5,9 @@
 //   GET /song/{id}/comments/hot    热评（带 LastCommentSeqNo 游标）
 //   GET /song/{id}/comments/new    最新评论分页（GetNewCommentList，LastCommentSeqNo 游标）
 //   GET /song/{id}/comments/count  评论总数（CommentCountSrv/GetCmCount → response.count/count_view）
+//   GET /comment/replies           某条评论的完整回复串（GetReplyCommentList，LastCommentSeqNo 游标）
+//
+// 列表接口附带的 SubComments 只是预览（通常 1 条、无发布时间/被回复人），不能当完整回复串用。
 // 写（需登录，后端带登录守卫 + 过期刷新 + 重试）：
 //   POST /song/{id}/comments       发表评论 / 回复（Content + RepliedCmId）
 //   POST /comment/praise           点赞 / 取消点赞（旧 H5 praise fcgi，cmd=1/2）
@@ -38,6 +41,9 @@ export interface CommentItem {
   praised: boolean;
   /** 是否为当前账号自己的评论（可删除） */
   isSelf: boolean;
+  /** 被回复人昵称（子评论展示「回复 @xxx」；顶级评论为空串） */
+  replyTo: string;
+  /** 子评论（列表接口只给预览；完整回复串由 fetchCommentReplies 补齐） */
   sub: CommentItem[];
 }
 
@@ -59,6 +65,9 @@ export interface CommentCount {
 }
 
 const PAGE_SIZE = 20;
+
+/** 单条评论的回复分页大小（GetReplyCommentList）；移动端一次也就看几条，别一次拉太多。 */
+export const REPLY_PAGE_SIZE = 10;
 
 /** 计数缓存新鲜期：NP 角标是高频小请求，切歌来回不重复打上游；写评论后强制刷新。 */
 const COUNT_TTL_MS = 5 * 60_000;
@@ -83,6 +92,19 @@ export function resolveSongId(song: any): number | null {
   const id = toNum(song.id, 0);
 
   return id > 0 ? id : null;
+}
+
+/** 回复目标昵称：RepliedComments[0].Nick（QQ 的回复串是扁平的，靠这个字段标「回复 @谁」）。 */
+function replyTarget(raw: any): string {
+  const list = Array.isArray(raw?.RepliedComments) ? raw.RepliedComments : [];
+
+  for (const r of list) {
+    const nick = String(r?.Nick ?? "").trim();
+
+    if (nick) return nick;
+  }
+
+  return "";
 }
 
 /** 上游单条评论 → 前端形状。字段一律防御性读取；无 CmId 视为无效丢弃。 */
@@ -113,6 +135,7 @@ function normalizeComment(raw: any): CommentItem | null {
     replyCnt: toNum(r.ReplyCnt),
     praised: isTrue(r.IsPraised),
     isSelf: isTrue(r.IsSelf),
+    replyTo: replyTarget(r),
     sub,
   };
 }
@@ -162,6 +185,31 @@ export async function fetchNewComments(
 ): Promise<CommentPage> {
   const q = new URLSearchParams({ page: String(page), num: String(num), last_seq: lastSeq });
   const d = await api(`/song/${songId}/comments/new?${q.toString()}`);
+
+  return parsePage(d, lastSeq);
+}
+
+/**
+ * 某条评论的完整回复列表（GetReplyCommentList）。
+ *
+ * 热评 / 最新列表里的 `SubComments` 只是预览（通常 1 条，且没有发布时间），
+ * 手机端看到的整串回复要单独拉。page 从 1 开始；续页靠 lastSeq（上一页最后一条
+ * SeqNo），首页传空串。`total` 以首页 CommentList.Total 为准，调用方用
+ * 「已加载条数 < total」判断还有没有。
+ */
+export async function fetchCommentReplies(
+  rootId: string,
+  page = 1,
+  lastSeq = "",
+): Promise<CommentPage> {
+  const q = new URLSearchParams({
+    root_cm_id: rootId,
+    page: String(page),
+    num: String(REPLY_PAGE_SIZE),
+    last_seq: lastSeq,
+  });
+
+  const d = await api(`/comment/replies?${q.toString()}`);
 
   return parsePage(d, lastSeq);
 }
