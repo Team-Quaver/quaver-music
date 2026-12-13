@@ -136,8 +136,8 @@ check("先建窗、先放闪屏，再进 sidecar 慢路径（空窗期有画面�
 
 check("闪屏收场（最短驻留+淡出）先于应用导航", dismissIdx > bootSidecar && dismissIdx < navIdx);
 
-check("warmBoot 门控：重建/集成测试路径不放闪屏",
-  mainTs.includes("const warmBoot = !!cachedUrl || !!process.env.QUAVER_URL;") && mainTs.includes("if (!warmBoot) {"));
+check("warmBoot 门控：重建/集成测试/开发态 HMR 路径不放闪屏",
+  mainTs.includes('const warmBoot = !!cachedUrl || !!process.env.QUAVER_URL || process.env.QUAVER_DEV_SERVER === "1";') && mainTs.includes("if (!warmBoot) {"));
 
 check("did-finish-load 按 data: 分流（闪屏不算应用加载完成）", mainTs.includes('startsWith("data:")'));
 

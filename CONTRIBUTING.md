@@ -41,6 +41,16 @@ Quaver Music 基于 AGPLv3 Only 协议自由开源，该协议作为辅助协议
   pnpm dev
   ```
 
+- 热重载启动应用（Electron 主进程内起 Vite dev server，渲染层改动走 HMR，不必每次构建再重启；
+  改 `electron/**` 主进程代码仍需重启本命令）：
+
+  ```shell
+  cd ui
+  pnpm app:dev
+  ```
+
+  默认 dev server 端口 5173，可用 `QUAVER_DEV_PORT=5180 pnpm app:dev` 换端口。
+
 ### 构建
 
 - 构建前端与 Electron 应用：
@@ -78,6 +88,7 @@ Quaver Music 基于 AGPLv3 Only 协议自由开源，该协议作为辅助协议
 | `pnpm build` | 类型检查并构建前端产物 |
 | `pnpm preview` | 预览构建产物 |
 | `pnpm app` | 构建后用 Electron 启动应用 |
+| `pnpm app:dev` | 热重载启动：主进程内起 Vite dev server，渲染层改动走 HMR |
 | `pnpm typecheck` / `pnpm typecheck:node` | 分别检查渲染端与 Node 端类型 |
 | `pnpm lint` / `pnpm lint:fix` | 运行 Oxlint 检查或自动修复 |
 | `pnpm verify:static` | 运行静态护栏检查 |

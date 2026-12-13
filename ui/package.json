@@ -27,6 +27,7 @@
     "build": "node scripts/ensure-liino-node.ts && tsc --noEmit && vite build",
     "preview": "vite preview",
     "app": "node scripts/ensure-liino-node.ts && tsc --noEmit && vite build && electron .",
+    "app:dev": "node scripts/ensure-liino-node.ts && node scripts/app-dev.ts",
     "verify:config": "node scripts/verify-config.ts && node scripts/verify-prefs-map.ts",
     "verify:input": "node scripts/verify-input-policy.ts",
     "verify:song-menu": "node scripts/verify-song-menu.ts",

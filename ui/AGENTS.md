@@ -10,6 +10,11 @@ pnpm run dev -- --port 5173 --strictPort --host 127.0.0.1
 `curl -s http://127.0.0.1:5173/api/login/status` 验证中继（需 sidecar :3200 在跑，
 否则返回 502 JSON 也算中继活着）。
 
+要连 Electron 一起调 UI，用 `pnpm app:dev`：主进程（`QUAVER_DEV_SERVER=1`）就地起 Vite
+dev server、窗口直接加载它，渲染层改动走 HMR；`pnpm app` 仍是「tsc + build + electron」的
+产物路径。默认 dev server 端口 5173（`QUAVER_DEV_PORT` 可改，占用时直接失败）。
+`electron/**`、`scripts/**` 这类主进程代码改动仍需重启 `pnpm app:dev`。
+
 ## TypeScript 与 Node 24.22.1（全仓无构建步骤）
 
 `ui/` 下**没有裸 JS 源码**：`electron/**`、`scripts/**` 全是 `.ts`，`src/**` 本来就是。运行方式
