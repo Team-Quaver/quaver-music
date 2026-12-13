@@ -166,6 +166,11 @@ ok("player: reorderLoved 走 dirid=201 + 截断兜底 + 庇护 + 乐观改序 + 
   && /this\.likedCache = applyOrderMark\(this\.lovedOrderMark, this\.likedCache\)/.test(noComments(player))
   && /this\.emitLovedListChange\(\)/.test(noComments(player)));
 
+// playlists → songlist-detail 是一条不轻的链；shell 侧栏按需订阅它，前提是首屏别静态引。
+ok("player: playlists 不在首屏静态闭包（reorderLoved 内动态 import）",
+  !/from "\.\/lib\/playlists"/.test(player)
+  && /await import\("\.\/lib\/playlists"\)/.test(noComments(player)));
+
 ok("player: 三条读路径（整单预载/增量回源/远端探针）都过重排庇护",
   (noComments(player).match(/applyOrderMark\(/g) ?? []).length >= 4);
 

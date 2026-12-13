@@ -32,7 +32,6 @@ import type { CloudSongFingerprint } from "./lib/cloud";
 import { findPlaybackFallback, hasPlayableTier, warmPlaybackFallbackSources } from "./lib/playback-fallback";
 import { toast } from "./lib/toast";
 import { applyOrderMark, type OrderMark } from "./lib/order-shelter";
-import { reorderSonglist } from "./lib/playlists";
 import { isJsonObject, jsonBoolean, jsonNumber, type JsonValue } from "./lib/json-value";
 import { isQualityId, type Quality } from "./lib/api";
 import type { CoverFlipDirection } from "./lib/np-cover-flip";
@@ -2432,6 +2431,10 @@ class Player {
     if (this.likedCache.length < this.likedTotal) {
       throw new Error("「我喜欢」未加载完整（超过预载上限），不能重排 —— 部分提交会打乱未提交歌曲");
     }
+
+    // 动态 import：playlists 依赖 songlist-detail，别让一次拖拽提交把整条链钉进首屏静态闭包。
+    // （shell 里侧栏订阅的那次动态 import 要生效，player 这条静态边必须先拆掉。）
+    const { reorderSonglist } = await import("./lib/playlists");
 
     await reorderSonglist({ dirid: 201, tid: 0 }, ordered);
     this.lovedOrderMark = { mids: ordered.map((s) => String(s?.mid ?? "")), at: Date.now() };
