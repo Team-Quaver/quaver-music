@@ -10,11 +10,12 @@
 // 自建歌单删除后侧栏条目由调用方经 onDeleted 摘除。
 import { api } from "../lib/api";
 import { player, type Song } from "../player";
-import { deleteSonglist } from "../lib/playlists";
+import { createSonglist, deleteSonglist } from "../lib/playlists";
 import { toggleFavSonglist } from "../lib/favs";
 import { loadSonglistDetail } from "../lib/songlist-detail";
 import { sparklePlaylistMenuItems } from "../sparkle/registry";
 import { openMenuAt, type MenuItem } from "./SongMenu";
+import { showCreatePlaylistDialog } from "./CreatePlaylistDialog";
 import { toast } from "../lib/toast";
 
 /** 侧栏歌单条目最小契约（自建列表是上游原样对象，收藏列表是 FavPlaylist） */
@@ -196,4 +197,25 @@ export function openPlaylistMenu(
     songnum: Number(pl.songnum) || 0,
   }));
   openMenuAt(x, y, items, anchor);
+}
+
+/** 新建歌单交互流（侧栏「＋」按钮与歌单集合页分区头共用）：浮窗只收集歌单标题 →
+ *  createSonglist 调 POST /songlist/create → toast 反馈。成功返回新歌单基本信息，
+ *  取消返回 null；失败已 toast 并返回 null（调用方据返回值决定是否重画，失败别刷新）。
+ *  封面/标签/简介上游 AddPlaylist 不支持（只收 dirName），浮窗里没有这些字段。 */
+export async function createPlaylistFlow(): Promise<{ id: number; dirid: number; name: string } | null> {
+  const name = await showCreatePlaylistDialog();
+
+  if (!name) return null;
+
+  try {
+    const created = await createSonglist(name);
+    toast(`已创建歌单「${created.name}」`);
+
+    return created;
+  } catch (e) {
+    toast(`新建歌单失败：${e instanceof Error ? e.message : String(e)}`, "err");
+
+    return null;
+  }
 }

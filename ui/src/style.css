@@ -382,6 +382,20 @@ body.side-collapsed {
 .pl-group:first-child { padding-top: 2px; }
 .pl-cnt { font-weight: 500; }
 
+/* 分组标题行右侧容器：新建动作（＋）+ 计数，展开态贴在标题右边、数字旁。 */
+.pl-group-right { display: inline-flex; align-items: center; gap: 7px; }
+/* 「＋ 新建歌单」小图标按钮：弱样式贴在分组计数旁，悬停才点亮，不单独占一行。
+   缩态随 .pl-group > * 一起隐藏（分组标题退化成虚线；缩态新建走展开态或歌单集合页入口）。 */
+.pl-add {
+  display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0;
+  border: 0; border-radius: 6px; background: transparent; color: var(--idx);
+  cursor: pointer; line-height: 0;
+}
+.pl-add svg { width: 14px; height: 14px; }
+.pl-add:hover { color: var(--ink); background: var(--hover); }
+/* 自建组为空时的提示（仍保留分组标题与 ＋）；缩态随 .pl-empty 口径隐去文字。 */
+.pl-group-empty { padding: 2px 7px 6px; font-size: 11.5px; }
+
 /* 侧栏底部按钮排（设置齿轮 + 缩回/展开）：margin-top:auto 把它顶到侧栏最底 */
 .side-foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 .side-btn {
@@ -486,8 +500,9 @@ body.pl-mode-in .nav, body.pl-mode-in .playlists, body.pl-mode-in .sep {
    ② 对齐：.card 自带 4px 内距 → 把 .grid 左右各外扩 4px，封面左缘就与分区标题、页面标题
       落在同一条竖线上（不碰全局 .card 的内距，首页卡片不受影响）。 */
 .pl-sec + .pl-sec { margin-top: 6px; padding-top: 22px; border-top: 1px solid var(--line); }
-.pl-sec .sec-head { margin-bottom: 12px; }
+.pl-sec .sec-head { margin-bottom: 12px; align-items: center; }
 .pl-sec .grid { margin-right: -4px; margin-left: -4px; }
+.pl-new-btn { margin-left: auto; padding: 5px 12px; font-size: 12px; flex: none; }
 
 /* ===================== 可拖拽分隔条（侧栏右缘 / 停靠队列左缘，逻辑见 shell.ts / QueuePanel.ts） =====================
    命中区 = flex 行内的 10px 竖条：负外边距把自身宽度抵平，悬在两面板接缝上、不改既有版式。

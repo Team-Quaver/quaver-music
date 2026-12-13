@@ -38,6 +38,23 @@ const LOVED_DIRID = 201;
 let items: MyPlaylist[] | null = null; // null = 尚未加载
 let inflight: Promise<MyPlaylist[]> | null = null;
 
+// 自建歌单增删变更订阅：新建/删除成功后广播，侧栏与歌单集合页据此立即重建
+// （侧栏 sidebarCreated 与集合页网格各有一份本地状态，且变更可能从任一入口发起）。
+const listeners = new Set<() => void>();
+
+/** 订阅自建歌单变更（新建/删除成功后触发）。返回退订函数。 */
+export function onMySonglistsChange(fn: () => void): () => void {
+  listeners.add(fn);
+
+  return () => { listeners.delete(fn); };
+}
+
+function emitMySonglistsChange() {
+  for (const fn of [...listeners]) {
+    try { fn(); } catch (e) { console.warn("my songlists listener failed", e); }
+  }
+}
+
 export const mySonglists = (): MyPlaylist[] => items ?? [];
 export const isMySonglistsLoaded = () => items !== null;
 
@@ -171,4 +188,37 @@ export async function deleteSonglist(target: { dirid: number; title?: string }):
   assertAccepted(r, "删除歌单");
 
   if (items) items = items.filter((x) => x.dirid !== Number(target.dirid));
+  emitMySonglistsChange();
+}
+
+/** 新建自建歌单（POST /songlist/create → PlaylistBaseWrite AddPlaylist）。
+ *
+ * 上游 AddPlaylist **只接受歌单名**（dirName），重名不会失败、服务端自动加时间戳；
+ * QQMusicApi 与 Typhoeus-Go 都没有封面/标签/简介等歌单资料写 CGI，故这里只提交名称，
+ * 不臆造上游不支持的字段。成功后强制回源刷新本地缓存（新歌单的 picurl/songnum 与
+ * 服务端可能调整过的最终定名都以 created-songlists 列表为准），并回传 result 基本信息。 */
+export async function createSonglist(
+  name: string,
+): Promise<{ id: number; dirid: number; name: string }> {
+  const trimmed = String(name ?? "").trim();
+
+  if (!trimmed) throw new Error("歌单名称不能为空");
+
+  const r = await postJson<{ ok?: boolean; id?: number | string; dirid?: number | string; name?: string }>(
+    "/songlist/create",
+    { name: trimmed },
+  );
+
+  if (r?.ok !== true) throw new Error("新建歌单未被上游接受");
+
+  // 回源校准：创建响应只给 tid/dirId/dirName，缺列表展示用的 picurl/songnum；
+  // 刷新失败不影响「歌单已建成」这一事实（下次进集合页/重启侧栏也会自然拉到）。
+  await loadMySonglists(true).catch(() => {});
+  emitMySonglistsChange();
+
+  return {
+    id: Number(r.id) || 0,
+    dirid: Number(r.dirid) || 0,
+    name: String(r.name || trimmed),
+  };
 }

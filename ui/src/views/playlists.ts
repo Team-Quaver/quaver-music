@@ -8,8 +8,8 @@
 // 即时重画；自建删除走右键菜单的 onDeleted（deleteSonglist 已更新 lib 侧缓存）。
 import { escHtml } from "../lib/api";
 import { favSonglists, loadFavSonglists, onFavSonglistsChange } from "../lib/favs";
-import { isMySonglistsLoaded, loadMySonglists, mySonglists } from "../lib/playlists";
-import { openPlaylistMenu } from "../components/PlaylistMenu";
+import { isMySonglistsLoaded, loadMySonglists, mySonglists, onMySonglistsChange } from "../lib/playlists";
+import { createPlaylistFlow, openPlaylistMenu } from "../components/PlaylistMenu";
 import { cardPlay, errText, h, mountListFabs, navCard, routeScroller, trackStuck } from "./_shared";
 
 // 与 home.ts 同口径：动态 import 只拉 0.3KB 的降档函数，不占首屏 preload 表。
@@ -69,6 +69,13 @@ export default async function playlistsView(root: HTMLElement) {
     }
   };
 
+  // 新建歌单入口（只在「我创建的歌单」分区头）：浮窗输入标题 → 创建。成功后 createSonglist
+  // 刷新缓存并 emit，由下方 onMySonglistsChange 订阅统一重画本网格（侧栏发起的新建/删除也走
+  // 同一订阅），这里不必手动 paint。封面/标签/简介无上游写接口，不提供。
+  const newBtn = h("button", "ghost-btn pl-new-btn", "＋ 新建歌单");
+  created.sec.querySelector(".sec-head")?.append(newBtn);
+  newBtn.addEventListener("click", () => { void createPlaylistFlow(); });
+
   // 我收藏的歌单卡：取消收藏经 favs 数据层乐观更新，订阅回灌本页重画（不必自挂 onDeleted）
   const paintFaved = () => {
     const list = favSonglists();
@@ -95,6 +102,8 @@ export default async function playlistsView(root: HTMLElement) {
   // 侧栏已拉过就先用缓存上屏（不闪「加载中」）；两个源各自 await 各自画，互不阻塞
   if (isMySonglistsLoaded()) paintCreated();
   const offFavs = onFavSonglistsChange(paintFaved);
+  // 自建歌单新建/删除（无论从本页按钮、右键菜单还是侧栏发起）都立即重建「我创建的」网格。
+  const offMy = onMySonglistsChange(paintCreated);
   await Promise.allSettled([
     loadMySonglists().then(paintCreated).catch((e) => {
       created.grid.innerHTML = `<div class="muted">${escHtml(errText(e) || "歌单加载失败")}</div>`;
@@ -104,5 +113,5 @@ export default async function playlistsView(root: HTMLElement) {
     }),
   ]);
 
-  return () => { offHead(); offFavs(); fabs.off(); };
+  return () => { offHead(); offFavs(); offMy(); fabs.off(); };
 }
