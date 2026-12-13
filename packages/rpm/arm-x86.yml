@@ -8,7 +8,10 @@ rpm:
     - ffmpeg
     - pipewire
   artifactName: Quaver-${version}-${arch}.rpm
+  # fpm 1.17 起参数解析要求所有 flag 都排在第一个位置参数（source=dest 映射）之前，
+  # 否则 flag 会被当成待打包的路径。electron-builder 会把整个 fpm 数组塞在默认映射之前，
+  # 所以这里必须「先 flag、后映射」，映射放最后。
   fpm:
-    - ../packages/linux/red.0w0.quaver.metainfo.xml=/usr/share/metainfo/red.0w0.quaver.metainfo.xml
     - --rpm-rpmbuild-define
     - _build_id_links none
+    - ../packages/linux/red.0w0.quaver.metainfo.xml=/usr/share/metainfo/red.0w0.quaver.metainfo.xml

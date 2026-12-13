@@ -13,8 +13,9 @@ rpm:
     - ffmpeg
     - pipewire
   artifactName: Quaver-${version}-${arch}.rpm
+  # 同 rpm/arm-x86.yml：fpm 1.17 要求所有 flag 在第一个 source=dest 映射之前，
+  # 映射必须放最后，否则 --rpm-rpmbuild-define 会被当成输入路径。
   fpm:
-    - ../packages/linux/red.0w0.quaver.metainfo.xml=/usr/share/metainfo/red.0w0.quaver.metainfo.xml
     - --rpm-rpmbuild-define
     - _build_id_links none
     - --rpm-rpmbuild-define
@@ -23,3 +24,4 @@ rpm:
     - __brp_strip_comment_note /bin/true
     - --rpm-rpmbuild-define
     - __brp_strip_static_archive /bin/true
+    - ../packages/linux/red.0w0.quaver.metainfo.xml=/usr/share/metainfo/red.0w0.quaver.metainfo.xml

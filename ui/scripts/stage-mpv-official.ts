@@ -18,7 +18,7 @@
 import { createHash } from "node:crypto";
 import { cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { pipeline } from "node:stream/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { platform as hostPlatform, arch as hostArch } from "node:process";
 import { spawnSync } from "node:child_process";
 import { formatOsVersion, machOMinOs, osVersionGt } from "../electron/audio/macho.ts";
@@ -92,8 +92,11 @@ function sha256File(p) {
 /** 下载（带 sha256 校验）并解到 dir；返回 dir。 */
 async function fetchAndExtract(asset, dir) {
   mkdirSync(dir, { recursive: true });
-  const zipPath = join(dir, "asset.bin");
-  console.log(`→ 下载 ${asset.url.split("/").pop()}`);
+  // 保留上游资产名（.zip）：Windows 上 unzip/bsdtar 都不可用时会退到 PowerShell
+  // Expand-Archive，而它只认 .zip 扩展名 —— 存成 asset.bin 会被直接拒掉。
+  const assetName = basename(new URL(asset.url).pathname);
+  const zipPath = join(dir, assetName);
+  console.log(`→ 下载 ${assetName}`);
   await download(asset.url, zipPath);
   const got = sha256File(zipPath);
 

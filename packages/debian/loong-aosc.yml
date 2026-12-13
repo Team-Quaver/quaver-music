@@ -1,10 +1,23 @@
 # AOSC OS 等龙芯发行版的 dpkg 架构名是 loongarch64；electron-builder 的 loong64
 # deb 默认按 Debian 口径写 loong64。这里复用同一份 payload，只在 fpm 层覆盖 Architecture。
-# 注意 fpm 数组会从 loong.yml 继承并按值去重；这里只追加独有的 Architecture 覆盖，
-# 不要重复父配置已有的条目（重复的 flag 会被合并掉，后面的值就变成孤立参数）。
-extends: file:../packages/debian/loong.yml
+#
+# 注意不要 extends deb/loong.yml：electron-builder 合并配置时会把父配置的 fpm 数组
+# 排在子配置前面，于是 --architecture 落到 AppStream 映射之后；fpm 1.17 起要求所有
+# flag 都在第一个位置参数（source=dest 映射）之前，否则会被当成待打包路径直接报错。
+# 所以这里显式复用 deb/arm-x86.yml 的字段，并把映射固定在 fpm 数组最后。
+extends:
+  - file:../packages/electron-builder-base.yml
+  - file:../packages/loong64.yml
 deb:
-  artifactName: Quaver-${version}-loongarch64.deb
+  packageName: quaver-music
+  packageCategory: sound
+  depends:
+    - mpv
+    - ffmpeg
+    - pipewire
+  recommends: []
   fpm:
     - --architecture
     - loongarch64
+    - ../packages/linux/red.0w0.quaver.metainfo.xml=/usr/share/metainfo/red.0w0.quaver.metainfo.xml
+  artifactName: Quaver-${version}-loongarch64.deb
