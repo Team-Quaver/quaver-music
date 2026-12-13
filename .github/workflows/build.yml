@@ -754,7 +754,9 @@ jobs:
           if ! grep -qE '^Architecture: (amd64|arm64)$' <<< "$ctrl"; then
             echo "::error::deb 架构异常"; printf '%s\n' "$ctrl"; exit 1
           fi
-          if ! dpkg-deb -c "$deb" | grep -q 'usr/share/metainfo/red\.0w0\.quaver\.metainfo\.xml'; then
+          # 不要用 grep -q：它命中后立刻关闭管道，dpkg-deb/tar 继续写 stdout 会拿到
+          # EPIPE（配合 pipefail 就成了假失败）。这里读到 EOF，只把匹配结果丢给 /dev/null。
+          if ! dpkg-deb -c "$deb" | grep 'usr/share/metainfo/red\.0w0\.quaver\.metainfo\.xml' >/dev/null; then
             echo "::error::deb 缺少 AppStream Metainfo"; exit 1
           fi
 
@@ -763,7 +765,7 @@ jobs:
           if [ "$req" != 'ffmpeg,mpv,pipewire' ]; then
             echo "::error::rpm 依赖不是 mpv + ffmpeg + pipewire：$req"; exit 1
           fi
-          if ! rpm -qpl "$rpm" | grep -qx '/usr/share/metainfo/red.0w0.quaver.metainfo.xml'; then
+          if ! rpm -qpl "$rpm" | grep -xF '/usr/share/metainfo/red.0w0.quaver.metainfo.xml' >/dev/null; then
             echo "::error::rpm 缺少 AppStream Metainfo"; exit 1
           fi
           # /usr/lib/.build-id/* 是 rpmbuild 的 find-debuginfo 后处理塞进来的链接器元数据，
@@ -1079,7 +1081,8 @@ jobs:
             if ! grep -qx "Architecture: ${deb_arch}" <<< "$ctrl"; then
               echo "::error::${deb_arch} deb 架构异常"; printf '%s\n' "$ctrl"; exit 1
             fi
-            if ! dpkg-deb -c "$deb" | grep -q 'usr/share/metainfo/red\.0w0\.quaver\.metainfo\.xml'; then
+            # 同 distro 档：grep -q 提前退出会让 dpkg-deb/tar 写管道时 EPIPE。
+            if ! dpkg-deb -c "$deb" | grep 'usr/share/metainfo/red\.0w0\.quaver\.metainfo\.xml' >/dev/null; then
               echo "::error::${deb_arch} deb 缺少 AppStream Metainfo"; exit 1
             fi
           done
@@ -1090,7 +1093,7 @@ jobs:
           if [ "$req" != 'ffmpeg,mpv,pipewire' ]; then
             echo "::error::rpm 依赖不是 mpv + ffmpeg + pipewire：$req"; exit 1
           fi
-          if ! rpm -qpl "$rpm" | grep -qx '/usr/share/metainfo/red.0w0.quaver.metainfo.xml'; then
+          if ! rpm -qpl "$rpm" | grep -xF '/usr/share/metainfo/red.0w0.quaver.metainfo.xml' >/dev/null; then
             echo "::error::rpm 缺少 AppStream Metainfo"; exit 1
           fi
           buildid=$(rpm -qpl "$rpm" | grep -E '^/usr/lib/\.build-id(/|$)' || true)
