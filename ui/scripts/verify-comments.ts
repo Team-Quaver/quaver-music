@@ -84,6 +84,10 @@ ok("dialog: 顶级评论有「查看全部 N 条回复」入口", has(src.dialog
 
 ok("dialog: 点击 replies 走 loadReplies", re(code(src.dialog), /act === "replies"[\s\S]{0,80}loadReplies\(/));
 
+// 回复提示条在列表之外：只给 listEl 挂 click 委托时 ✕ 永远点不动（用户回归）。
+ok("dialog: 取消回复 ✕ 的委托挂在 replyHint 上", has(src.dialog, `data-act="cancel-reply"`)
+  && re(code(src.dialog), /replyHint\.addEventListener\("click", onListClick\)/));
+
 ok("dialog: 子评论「回复 @xx」+ 回复按钮带 root 归属", has(src.dialog, "cmt-replyto")
   && has(src.dialog, 'data-root="${esc(rootId)}"'));
 

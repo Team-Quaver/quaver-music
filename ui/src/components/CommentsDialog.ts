@@ -632,6 +632,8 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
 
   overlay.addEventListener("mousedown", onOverlayDown);
   listEl.addEventListener("click", onListClick);
+  // 回复提示条在列表之外（底部发表框里），取消回复的 ✕ 必须单独挂一次委托。
+  replyHint.addEventListener("click", onListClick);
   listEl.addEventListener("error", onImgError, true);
   // 无限接续：滚到底自动取下一页（maybeAutoFill 自带 loading/hasMore 门闩）
   listEl.addEventListener("scroll", () => maybeAutoFill(), { passive: true });
