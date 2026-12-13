@@ -72,6 +72,10 @@ const MENU_LABELS = ["插队播放", "加入歌单", "从歌单删除", "跳转�
 
 for (const label of MENU_LABELS) ok(`菜单项「${label}」存在`, has(src.menu, `label: "${label}"`));
 
+ok("菜单: 加入歌单子菜单含「加入到新歌单」（新建 + 加入一步完成）",
+  has(src.menu, 'label: "加入到新歌单"') && has(src.menu, "createSonglist(name)")
+  && has(src.menu, "showCreatePlaylistDialog") && has(src.menu, "addSongToSonglist(target, ctx.song)"));
+
 ok("菜单: 歌曲行统一挂载（搜索结果同一组件同一行渲染）",
   has(src.songs, "bindSongMenu(row,") && has(src.menu, "export function bindSongMenu"));
 

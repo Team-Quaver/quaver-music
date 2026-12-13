@@ -1,7 +1,7 @@
 // Quaver — 歌曲行右键菜单（歌曲列表通用，搜索页同样生效）
 //
 // 菜单结构（自上而下）：
-//   插队播放 / 加入歌单 ▸ 我创建的歌单 / 从歌单删除 / 跳转至 ▸ 歌手·专辑·同名搜索 /
+//   插队播放 / 加入歌单 ▸ 加入到新歌单·我创建的歌单 / 从歌单删除 / 跳转至 ▸ 歌手·专辑·同名搜索 /
 //   更多操作 ▸ 复制歌曲链接·复制歌曲名称
 //
 // 设计约束：
@@ -19,7 +19,7 @@ import {
 // 本地曲元信息对话框只在点那一项时才需要（LocalImportDialog）：右键菜单常驻首屏闭包，
 // 这份代码留到 run 里现拉 —— 菜单开合不受影响，少一块常驻字节。
 import {
-  addSongToSonglist, isMySonglistsLoaded, loadMySonglists, mySonglists, removeSongFromSonglist,
+  addSongToSonglist, createSonglist, isMySonglistsLoaded, loadMySonglists, mySonglists, removeSongFromSonglist,
   type MyPlaylist,
 } from "../lib/playlists";
 import { sparkleMenuItems } from "../sparkle/registry";
@@ -359,9 +359,33 @@ function albumItems(song: any): MenuItem[] {
 
 function playlistItems(ctx: SongMenuContext): Promise<MenuItem[]> | MenuItem[] {
   const build = (list: MyPlaylist[]): MenuItem[] => {
-    if (!list.length) return [{ label: "还没有自建歌单", disabled: true }];
+    const items: MenuItem[] = [{
+      label: "加入到新歌单",
+      note: "新建并加入",
+      run: async () => {
+        // 浮窗模块按需加载：菜单常驻首屏闭包，别为一项把对话框与它的样式一起拖进来
+        const { showCreatePlaylistDialog } = await import("./CreatePlaylistDialog");
+        const name = await showCreatePlaylistDialog();
 
-    return list.map((p) => ({
+        if (!name) return; // 取消建单 = 放弃这次加入
+
+        const created = await createSonglist(name);
+        // 用回源后的列表条目（上游可能改名/补 picurl）；没命中再退回创建响应
+        const target = mySonglists().find((p) => p.dirid === created.dirid)
+          ?? { id: created.id, dirid: created.dirid, title: created.name };
+
+        await addSongToSonglist(target, ctx.song);
+        toast(`已加入新歌单「${target.title}」`);
+      },
+    }];
+
+    if (!list.length) {
+      items.push({ label: "还没有自建歌单", disabled: true });
+
+      return items;
+    }
+
+    items.push(...list.map((p) => ({
       label: p.title,
       note: p.songnum ? `${p.songnum} 首` : "",
       thumb: upPic(p.picurl),
@@ -369,7 +393,9 @@ function playlistItems(ctx: SongMenuContext): Promise<MenuItem[]> | MenuItem[] {
         await addSongToSonglist(p, ctx.song);
         toast(`已加入「${p.title}」`);
       },
-    }));
+    })));
+
+    return items;
   };
 
   if (isMySonglistsLoaded()) return build(mySonglists());
