@@ -15,6 +15,25 @@ dev server、窗口直接加载它，渲染层改动走 HMR；`pnpm app` 仍是�
 产物路径。默认 dev server 端口 5173（`QUAVER_DEV_PORT` 可改，占用时直接失败）。
 `electron/**`、`scripts/**` 这类主进程代码改动仍需重启 `pnpm app:dev`。
 
+## 子模块（vendor/*）· 必须跟随上游最新主线
+
+`vendor/Sparkle`、`vendor/Typhoeus-go`、`vendor/Liino` 三个子模块**只认各自上游 `main` 的最新提交**：
+开工前先同步到远端主线，之后的改动、构建、验证都基于最新主线。不许把工作树留在旧指针上，
+也不许为了「父仓干净」去 `git add` 一个过期指针。
+
+```sh
+git submodule sync --recursive
+git submodule update --remote --merge vendor/Sparkle vendor/Typhoeus-go vendor/Liino
+git submodule status        # 三行都应指向 latest main；行首没有 + / - / U 前缀
+```
+
+- 三个子模块都是 `shallow = true`：落后较多、浅历史接不上 fast-forward 时，先
+  `git -C vendor/<name> fetch --unshallow origin main`（或 `--deepen=<N>`）再重跑上面的 update。
+  不要在子模块里造 merge commit 或 rebase 别人在用的历史 —— 主线只做快进。
+- 子模块指针的更新**单独提交**，沿用现有提交风格：`Chore: 更新 <name> 子模块（<上游要点>）`，
+  别混进功能提交。提功能/修 bug 前先看一遍 `git submodule status`，确保三个子模块都在最新 `main`。
+- 子模块内属于上游的改动不留本地：要改就提上游 PR，别把 vendored 改动堆进父仓的指针里。
+
 ## TypeScript 与 Node 24.22.1（全仓无构建步骤）
 
 `ui/` 下**没有裸 JS 源码**：`electron/**`、`scripts/**` 全是 `.ts`，`src/**` 本来就是。运行方式
