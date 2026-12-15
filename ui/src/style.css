@@ -1227,9 +1227,10 @@ body[data-control-bar="floating"] .queue-panel.dock .qp-list {
   border-radius: inherit;
 }
 .pb-cover:hover::after { opacity: 1; }
-.now { min-width: 0; }
-.now .t { font-size: 13px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.now .s { font-size: 11px; color: var(--ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now { flex: 1 1 auto; min-width: 0; }
+.now .t { font-size: 13px; font-weight: 600; color: var(--ink); }
+.now .s { font-size: 11px; color: var(--ink2); }
+.now .s.err { color: #e8747a; }
 
 .pb-mid { display: flex; align-items: center; gap: 6px; margin: 0 auto; }
 /* 音质胶囊：挂在右侧按钮组（循环之后、红心之前），显示当前/生效短档名 */
@@ -1303,7 +1304,6 @@ body[data-control-bar="floating"] .queue-panel.dock .qp-list {
 .pb-play svg { transform-origin: center; }
 @keyframes pb-spin { to { transform: rotate(360deg); } }
 @keyframes pb-pulse { 0%,100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--cvg-accent, var(--cyan)) 33%, transparent); } 50% { box-shadow: 0 0 0 6px transparent; } }
-.pb-err { font-style: normal; color: #e8747a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 .pb-btn {
   border: 0; background: transparent; color: var(--ink3); width: 34px; height: 34px; border-radius: 50%;
   display: grid; place-items: center; cursor: pointer; padding: 0;
@@ -1750,7 +1750,7 @@ html[data-lyric-tint="off"] .np-kara-host { --amll-lp-color: white; }
 .np-meta { position: relative; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 0; max-width: 100%; margin-top: 18px; text-align: right; }
 .np-title { font-size: 22px; font-weight: 800; color: #fff; }
 .np-artist { font-size: 13.5px; color: #fffb; }
-/* 歌名 / 歌手-专辑：一行放不下时在容器内自动滚动（marquee）。
+/* 歌名 / 歌手-专辑（正在播放页）与播放条歌名/歌手：一行放不下时在容器内自动滚动（marquee）。
    实测 inline-block 在受限盒中溢出在右（Chrome 不对超宽行内容做右贴齐），
    故行程为负向：起点 +10px（首字离开左缘渐隐带）→ 终点 -(over+10)px（尾字完整滚入右缘清晰区），
    两端各补偿 10px 渐隐遮罩，保证每个字符都露得出。fill both 让延迟期停于起点。悬停暂停。 */
