@@ -679,21 +679,20 @@ function listPage(root: HTMLElement, title: string, note?: string) {
   return { rows, off: offHead };
 }
 
-export // —— 我的页（点侧栏头像的落点；退出登录按钮长在这里）——
+export // —— 个人信息浮窗（点侧栏头像弹出；退出登录按钮在浮窗右上角）——
 //
-// 进场：整页交给 CSS 的 `.me > *` 分级淡入（style.css「我的」段），容器让位不叠动画。
-// 离场：退出登录先播 `.leaving`（整页淡出上移）再跳登录页 —— 登录态变化必须走整页
+// 离场：退出登录先播 `.leaving`（浮窗淡出上移）再跳登录页 —— 登录态变化必须走整页
 // （location.href）才能重置侧栏与播放器，所以这里只能「先把界面收掉再跳」。
-const ME_OUT_MS = 180; // 与 .me.leaving 的动画时长对齐
+const ME_OUT_MS = 180; // 与 .user-pop.leaving 的动画时长对齐
 
 
 export const reduceMotion = () =>
   window.matchMedia instanceof Function && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** 我的页离场：加 .leaving 等动画结束。动画只是观感，**绝不能挡住跳转** —— 
+/** 个人信息浮窗离场：加 .leaving 等动画结束。动画只是观感，**绝不能挡住跳转** —— 
  *  用户关了动效（动画被媒体查询去掉、animationend 永不触发）或事件丢失时按超时兜底。 */
 
-export /** 我的页离场：加 .leaving 等动画结束。动画只是观感，**绝不能挡住跳转** —— 
+export /** 个人信息浮窗离场：加 .leaving 等动画结束。动画只是观感，**绝不能挡住跳转** —— 
  *  用户关了动效（动画被媒体查询去掉、animationend 永不触发）或事件丢失时按超时兜底。 */
 function exitMe(el: HTMLElement): Promise<void> {
   if (reduceMotion()) return Promise.resolve();

@@ -207,7 +207,7 @@ export function bootShell() {
         <!-- macOS CSD 的拖拽把手带：红绿灯占着侧栏左上角，那条让位带本身用来拖动窗口
              （其余平台 display:none，拖拽仍由 .win-dragtop / .top-drag 承担） -->
         <div class="side-dragtop" aria-hidden="true"></div>
-        <a class="user" id="user-header" href="#/login" title="点击登录">
+        <a class="user" id="user-header" href="#/login" data-tooltip="点击登录" aria-label="点击登录">
           <span class="avatar" id="avatar">${icons.userPh}</span>
           <span class="user-meta">
             <span class="nick" id="nick">未登录</span>
@@ -236,6 +236,22 @@ export function bootShell() {
   document.body.prepend(frame);
   state.content = frame.querySelector<HTMLElement>(".content")!;
   state.route = frame.querySelector<HTMLElement>("#route")!;
+  // 登录后点击头像：不跳独立页面，按需拉起头像旁的个人信息浮窗（再点收起）。
+  // 未登录时保持原生链接行为 → #/login（登录界面不变）。
+  const userHeader = frame.querySelector<HTMLAnchorElement>("#user-header")!;
+  let userPopoverPending = false;
+  userHeader.addEventListener("click", (e) => {
+    if (!sidebarLoggedIn) return;
+    e.preventDefault();
+
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+
+    if (userPopoverPending) return;
+    userPopoverPending = true;
+    void import("./views/user")
+      .then((m) => m.toggleUserPopover(userHeader))
+      .finally(() => { userPopoverPending = false; });
+  });
   bootNavLayout(); // 侧栏主菜单按用户布局（顺序 / 显隐）注入，必须在首轮 renderRoute 之前
   // 插件注册的菜单栏选项/动作（Sparkle registerMenuBarItem）：侧栏 DOM 就位后开始订阅，
   // 之后插件 enable 注册即补挂；设置页的「菜单栏调整区」按同一份注册表列项。
@@ -476,6 +492,7 @@ function menuTargetOf(x: PlaylistMenuTarget | FavPlaylist): PlaylistMenuTarget {
 let sidebarCreated: SidebarPlaylist[] = [];
 let sidebarFavsReady = false;
 let sidebarPainted = false; // 首次 renderSidebarPlaylists 后才允许插件触发重画（登录前保持占位）
+let sidebarLoggedIn = false;
 
 const esc = (s: string | number | null | undefined) =>
   String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
@@ -644,10 +661,20 @@ export function resetSidebarUser(): void {
   sidebarCreated = [];
   sidebarFavsReady = false;
   sidebarPainted = false;
+  sidebarLoggedIn = false;
 
-  const header = document.querySelector("#user-header");
+  const header = document.querySelector<HTMLElement>("#user-header");
   header?.setAttribute("href", "#/login");
-  header?.setAttribute("title", "点击登录");
+  header?.removeAttribute("role");
+  header?.removeAttribute("aria-haspopup");
+  header?.removeAttribute("aria-expanded");
+  header?.setAttribute("aria-label", "点击登录");
+  header?.removeAttribute("title");
+
+  if (header) header.dataset.tooltip = "点击登录";
+
+  // 通知已打开的个人信息浮窗收起（账号被下线时不能残留在登录页旁边）。
+  window.dispatchEvent(new Event("quaver:user-reset"));
 
   const avatar = document.querySelector<HTMLElement>("#avatar");
 
@@ -695,7 +722,15 @@ async function bootSidebar() {
     const base = me?.base_info;
 
     if (!base?.name) return;
-    document.querySelector("#user-header")!.setAttribute("href", "#/user");
+    sidebarLoggedIn = true;
+    const header = document.querySelector<HTMLElement>("#user-header")!;
+    header.setAttribute("href", "#/user");
+    header.setAttribute("role", "button");
+    header.setAttribute("aria-haspopup", "dialog");
+    header.setAttribute("aria-expanded", "false");
+    header.setAttribute("aria-label", "个人信息");
+    header.removeAttribute("title");
+    header.dataset.tooltip = "个人信息";
     document.querySelector<HTMLElement>("#avatar")!.innerHTML = base.avatar
       ? `<img src="${thumbPic(base.avatar, 90)}" alt=""/>`
       : icons.userPh;

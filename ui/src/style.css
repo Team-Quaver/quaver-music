@@ -649,9 +649,7 @@ body:not(.ssd) .content-top::before, body:not(.ssd) .content-top::after { flex-b
    view 填充的节点一进 DOM 即匹配此选择器、从 from 态开始播放
    （无闪烁，不会先 paint 出 1 再跳回 0）。前 3 个直接子元素轻微 stagger（信息头/标题/列表容器），
    第 4 个起统一 delay，长列表不会拖太久。容器 .route 不参与动画 → 搜索栏/侧栏等常驻部分不动。 */
-/* .me（我的页）例外：它自带子元素分级入场（见文件下方「我的」段），不走这条整块动画 ——
-   两层同时淡入会把观感拖糊，也让离场动画要跟这条规则抢 animation 权重。 */
-.route > .entering > *:not(.me) { animation: route-in .26s cubic-bezier(.22,.61,.36,1) both; }
+.route > .entering > * { animation: route-in .26s cubic-bezier(.22,.61,.36,1) both; }
 .route > .entering > *:nth-child(2) { animation-delay: .04s; }
 .route > .entering > *:nth-child(3) { animation-delay: .08s; }
 .route > .entering > *:nth-child(n+4) { animation-delay: .12s; }
@@ -1967,13 +1965,30 @@ html[data-lyric-tint="off"] .np-kara-host { --amll-lp-color: white; }
 }
 @keyframes quick-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
-/* ===================== 我的 ===================== */
+/* ===================== 个人信息浮窗 ===================== */
+/* 原独立「我的」页（/user）改为挂在侧栏头像旁的浮窗：内部排版/动画完整沿用原 .me 设计，
+   浮窗只负责外框（玻璃底/描边/阴影走共享菜单规则）与位置；退出登录按钮单独贴右上角。 */
+.user-pop {
+  position: fixed; z-index: 82; left: 8px; top: 8px;
+  width: min(360px, calc(100vw - 16px)); max-height: calc(100vh - 16px);
+  overflow-y: auto; padding: 12px 16px 16px; border-radius: 16px;
+  /* 带 backdrop-filter 的玻璃本体不做 transform 入场，内部沿用 .me 的分级淡入。 */
+  transform: none;
+}
+/* 退出登录固定在浮窗右上角（脱离 .me 流，不占原页面底部按钮位） */
+.user-pop-logout {
+  position: absolute; top: 12px; right: 14px; z-index: 1;
+  padding: 5px 10px; font-size: 12px; border-radius: 8px;
+  animation: me-in .3s cubic-bezier(.22,.61,.36,1) both;
+}
+.user-pop-loading { padding: 28px 0; text-align: center; font-size: 13px; }
+
+/* ===================== 我的（浮窗内沿用原设计） ===================== */
 .me { text-align: center; padding-top: 4vh; display: flex; flex-direction: column; align-items: center; }
 /* —— 进场：分级淡入（容器让位，不走 .route>.entering 的整块动画）——
-   头像 → 昵称 → 徽章 → UID → 会员权益卡 → 退出登录，一路 opacity + translateY 微位移，
+   头像 → 昵称 → 徽章 → UID → 会员权益卡，一路 opacity + translateY 微位移，
    与全站同一套缓动（cubic-bezier(.22,.61,.36,1)）与短时长；头像多一点点 scale 收束
-   （.94→1，与队列面板 scale(.9) 同一语言），是这一串里唯一带「弹」的节拍。
-   节点由 userView 一次 innerHTML 挂上，animation 随挂载即播（不需要 JS 手动加类）。 */
+   （.94→1，与队列面板 scale(.9) 同一语言），是这一串里唯一带「弹」的节拍。 */
 .me > * { animation: me-in .3s cubic-bezier(.22,.61,.36,1) both; }
 .me > *:nth-child(2) { animation-delay: .05s; }
 .me > *:nth-child(3) { animation-delay: .09s; }
@@ -1988,17 +2003,17 @@ html[data-lyric-tint="off"] .np-kara-host { --amll-lp-color: white; }
   from { opacity: 0; transform: translateY(8px) scale(.94); }
   to   { opacity: 1; transform: none; }
 }
-/* —— 离场：退出登录先整页淡出上移一点点，再跳登录页（src/views/_shared.ts 的 exitMe）——
+/* —— 离场：退出登录先浮窗淡出上移一点点，再跳登录页（src/views/_shared.ts 的 exitMe）——
    登录态变化必须走整页跳转才能重置侧栏，所以只能「先把界面收掉」；pointer-events:none
    顺带把连点挡在按钮之外（JS 里也有 leaving 闸门）。 */
-.me.leaving { animation: me-out .18s cubic-bezier(.22,.61,.36,1) both; pointer-events: none; }
+.user-pop.leaving { animation: me-out .18s cubic-bezier(.22,.61,.36,1) both; pointer-events: none; }
 @keyframes me-out {
   from { opacity: 1; transform: none; }
   to   { opacity: 0; transform: translateY(-6px); }
 }
-/* 系统「减弱动效」：进出场都不播（src/views/user.ts 的离场有超时兜底，跳转照走） */
+/* 系统「减弱动效」：进出场都不播（src/views/_shared.ts 的离场有超时兜底，跳转照走） */
 @media (prefers-reduced-motion: reduce) {
-  .me > *, .me.leaving { animation: none; }
+  .me > *, .user-pop.leaving, .user-pop-logout { animation: none; }
   /* 侧栏缩回/展开：直接跳到终态（收字与位移都不做过渡） */
   .sidebar, .user, .user-meta, .avatar, .nav a, .nav a span, .pl, .pname, .side-foot, .side-btn, .side-btn svg { transition: none; }
   /* 歌单显示模式切换的两拍淡出/淡入：同样直接跳终态 */
@@ -2008,14 +2023,13 @@ html[data-lyric-tint="off"] .np-kara-host { --amll-lp-color: white; }
 .avatar-big { width: 96px; height: 96px; border-radius: 50%; background: var(--ph); overflow: hidden; }
 .avatar-big img { width: 100%; height: 100%; object-fit: cover; }
 .ghost-btn { padding: 8px 18px; border-radius: 9px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
-.me .ghost-btn { margin-top: 22px; }
 html:not([data-theme="dark"]) .ghost-btn.danger:hover { background: #fdecec; border-color: #f3b4b4; color: #c62828; }
 .ghost-btn.danger:hover { border-color: #d33; color: #e66; }
 .ghost-btn:not(.danger):hover { border-color: var(--ink2); }
 .ghost-btn:disabled { opacity: .5; cursor: not-allowed; }
 .ghost-btn:disabled:hover { border-color: var(--line); }
 
-/* —— 会员权益卡（/user 页；数据口径见 lib/vip.ts）——
+/* —— 会员权益卡（个人信息浮窗；数据口径见 lib/vip.ts）——
    到期时间是这张卡的主角（.vip-until），下面每行一个档位（绿钻/豪华绿钻/八平台…），
    已过期的行列用同一套危险色标出来（浅色 #c62828 / 深色 #e66，与退出登录按钮的 danger 一致）。
    续费只留一句指路 .vip-note（指向 QQ 音乐官方客户端）—— 本客户端不做内购入口，
@@ -2395,7 +2409,7 @@ body.ssd .winbtns, body.ssd .win-dragtop { display: none; }
    `background + border + box-shadow + backdrop-filter`（改造前是七份，且不透明度各不同，
    所以才会出现「有的菜单看着糊、有的看着是实心」）。
    模糊只写无前缀的 backdrop-filter —— 别补 -webkit-，原因见文件顶部那段。 */
-.ctx-menu, .qtip, .nav-more-pop, .pb-qpop, .pb-lpop, .pb-volpop, .tint-pop, .np-menu, .np-menu-sub-list, .np-qinfo, .queue-panel.float, .eq-dialog, .upd-dialog {
+.ctx-menu, .qtip, .nav-more-pop, .user-pop, .pb-qpop, .pb-lpop, .pb-volpop, .tint-pop, .np-menu, .np-menu-sub-list, .np-qinfo, .queue-panel.float, .eq-dialog, .upd-dialog {
   background: var(--menu-surface);
   border: 1px solid var(--menu-line);
   box-shadow: var(--menu-shadow), inset 0 1px 0 var(--menu-edge);

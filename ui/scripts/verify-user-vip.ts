@@ -256,19 +256,47 @@ const fnBody = (name) => {
   return j < 0 ? rest : rest.slice(0, j);
 };
 
-const uv = fnBody("userView");
+const up = fnBody("loadProfile");
 const ex = fnBody("exitMe");
+const shell = read("src/shell.ts");
+const index = read("src/views/index.ts");
 
-ok("userView 把 /user/vip 的结果交给了会员卡",
-  re(uv, /api<(?:any|unknown)>\("\/user\/vip"\)/) && uv.includes("vipCardHtml(vip)"));
+const cssBlock = (sel) =>
+  new RegExp(`${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "g").exec(css)?.[1] ?? "";
+
+ok("个人信息浮窗把 /user/vip 的结果交给了会员卡",
+  re(up, /api<(?:any|unknown)>\("\/user\/vip"\)/) && up.includes("vipCardHtml(vip)"));
+
+ok("个人信息从独立页面改为头像旁浮窗（/user 路由移除，点击头像切换浮窗）",
+  !index.includes('"/user"') && re(shell, /toggleUserPopover\(userHeader\)/) &&
+  re(shell, /if \(!sidebarLoggedIn\) return;\s*e\.preventDefault\(\);/));
+
+ok("头像 Tooltip 登录后为「个人信息」（未登录仍是「点击登录」）",
+  re(shell, /data-tooltip="点击登录"/) && shell.includes('header.dataset.tooltip = "个人信息"') &&
+  shell.includes('header.dataset.tooltip = "点击登录"') && !shell.includes('title="点击登录"'));
+
+ok("浮窗定位在侧栏头像旁边",
+  re(vCode, /anchorEl\.getBoundingClientRect\(\)/) && re(vCode, /r\.right \+ ANCHOR_GAP/) &&
+  re(vCode, /panel\.style\.left/));
+
+ok("退出登录按钮放在浮窗右上角",
+  up.indexOf('class="ghost-btn danger user-pop-logout"') >= 0 &&
+  up.indexOf('id="logout"') < up.indexOf('class="me"') &&
+  cssBlock(".user-pop-logout").replace(/\s+/g, " ").includes("position: absolute") &&
+  cssBlock(".user-pop-logout").includes("top: 12px") && cssBlock(".user-pop-logout").includes("right: 14px"));
+
+ok("浮窗内容直接复用原「我的」页 .me 设计与数据（未重新画一套）",
+  up.includes('class="me"') && up.includes('class="avatar-big"') &&
+  up.includes('class="badges"') && up.includes("UID:") && up.includes("vipCardHtml(vip)") &&
+  up.indexOf("vipCardHtml(vip)") > up.indexOf('class="me"'));
 
 ok("退出登录：先播离场、再跳登录页（顺序不能反）",
-  re(uv, /await Promise\.all\(\[exitMe\(wrap\), settleIn\(api\("\/login\/logout"/) &&
-  uv.indexOf('location.href = "/login.html"') > uv.indexOf("exitMe(wrap)"));
+  re(up, /await Promise\.all\(\[exitMe\(pop\), settleIn\(api\("\/login\/logout"/) &&
+  up.indexOf('location.href = "/login.html"') > up.indexOf("exitMe(pop)"));
 
 ok("退出登录清掉播放队列与会话存档（并抑制跳转/pagehide 的节流回写）",
-  uv.includes("player.clearForLogout()") &&
-  uv.indexOf('location.href = "/login.html"') > uv.indexOf("player.clearForLogout()") &&
+  up.includes("player.clearForLogout()") &&
+  up.indexOf('location.href = "/login.html"') > up.indexOf("player.clearForLogout()") &&
   player.indexOf("this.sessionDiscard = true;") < player.indexOf("this.clearQueue();") &&
   /saveSessionNow\(\) \{\s*if \(!this\.sessionReady \|\| this\.sessionDiscard\) return;/.test(noComments(player)) &&
   player.includes("clearSession();"));
@@ -285,9 +313,9 @@ ok("起播链全程校验账号代际（load/play 晚到也不能写回新账号
   /await this\.transport\.load\([\s\S]{0,180}account !== this\.accountSeq/.test(noComments(player)) &&
   /await this\.transport\.play\(\)[\s\S]{0,260}account !== this\.accountSeq/.test(noComments(player)));
 
-ok("登录态变化仍走整页跳转（重置侧栏）", uv.includes('location.href = "/login.html"'));
+ok("登录态变化仍走整页跳转（重置侧栏）", up.includes('location.href = "/login.html"'));
 
-ok("连点只开一趟登出 + 按钮进禁用态", re(uv, /if \(leaving\) return;/) && re(uv, /btn\.disabled = true;/));
+ok("连点只开一趟登出 + 按钮进禁用态", re(up, /if \(leaving\) return;/) && re(up, /btn\.disabled = true;/));
 
 ok("离场动画有超时兜底（动画事件丢了也要跳转）", re(ex, /setTimeout\(fin, ME_OUT_MS \+ 120\)/) && ex.includes("addEventListener(\"animationend\", fin, { once: true })"));
 
@@ -299,19 +327,12 @@ ok("尊重系统减弱动效",
 
 ok("登出请求不许拖住跳转", re(vCode, /settleIn = \(p: Promise<unknown>, ms: number\)/));
 
-const cssBlock = (sel) =>
-  new RegExp(`${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
-
-ok("进场：.me 的子元素分级淡入（全站缓动 + 短时长 + 起始态可过渡）",
+ok("进场：沿用 .me 的子元素分级淡入（全站缓动 + 短时长 + 起始态可过渡）",
   ["me-in", EASE, "both"].every((k) => cssBlock(".me > *").includes(k)));
 
-ok("分级延迟逐级递增（头像→昵称→徽章→UID→卡片→按钮）",
+ok("分级延迟逐级递增（头像→昵称→徽章→UID→卡片）",
   [".me > *:nth-child(2)", ".me > *:nth-child(3)", ".me > *:nth-child(4)", ".me > *:nth-child(n+5)"]
     .every((s) => cssBlock(s).includes("animation-delay")));
-
-ok("整块动画给 .me 让位（写在选择器上，不靠权重打架）",
-  // 5c6a848 起 entering 挂在 route 的子宿主上（.route > .entering），断言跟着新机制走
-  css.includes(".route > .entering > *:not(.me)") && !/\.route > \.entering > \* \{/.test(css));
 
 ok("头像那一拍用 scale 收束（.94→1）",
   cssBlock(".me > .avatar-big").includes("me-pop") && /@keyframes me-pop \{[\s\S]*?scale\(\.94\)/.test(css));
@@ -319,22 +340,22 @@ ok("头像那一拍用 scale 收束（.94→1）",
 ok("keyframes: 进场是 opacity + translateY 微位移",
   /@keyframes me-in \{[\s\S]*?opacity: 0; transform: translateY\(8px\);[\s\S]*?opacity: 1; transform: none;/.test(css));
 
-ok("离场：整页淡出上移 + 挡住连点",
-  cssBlock(".me.leaving").includes("me-out") && cssBlock(".me.leaving").includes("pointer-events: none"));
+ok("离场：浮窗淡出上移 + 挡住连点",
+  cssBlock(".user-pop.leaving").includes("me-out") && cssBlock(".user-pop.leaving").includes("pointer-events: none"));
 
 ok("keyframes: 离场 1→0 淡出、上移 -6px",
   /@keyframes me-out \{[\s\S]*?opacity: 0; transform: translateY\(-6px\)/.test(css));
 
-ok("减弱动效时进出场都不播",
-  /@media \(prefers-reduced-motion: reduce\) \{\s*\.me > \*, \.me\.leaving \{ animation: none; \}/.test(css));
+ok("减弱动效时浮窗入场与离场都不播",
+  /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.me > \*, \.user-pop\.leaving, \.user-pop-logout \{ animation: none; \}/.test(css));
 
-ok("会员卡与「我的」页都不用 display:none 切显隐（用了就没动画）",
-  !/\.(me|vip-card|vip-rows)[^{]*\{[^}]*display:\s*none/.test(css));
+ok("会员卡与「个人信息」浮窗都不用 display:none 切显隐（用了就没动画）",
+  !/\.(me|user-pop|vip-card|vip-rows)[^{]*\{[^}]*display:\s*none/.test(css));
 
-const meBlock = css.slice(css.indexOf("===================== 我的 ==="), css.indexOf("设置视图"));
+const meBlock = css.slice(css.indexOf("===================== 个人信息浮窗 ==="), css.indexOf("设置视图"));
 const easings = [...meBlock.matchAll(/cubic-bezier\([^)]*\)/g)].map((m) => m[0]);
 
-ok("我的页动效只用全站那一套缓动",
+ok("浮窗动效只用全站那一套缓动",
   easings.length >= 3 && easings.every((e) => e === EASE), `${easings.length} 处：${[...new Set(easings)].join(" / ")}`);
 
 ok("会员卡样式齐备（到期时间/明细/提醒/过期色 + 深色变体）",

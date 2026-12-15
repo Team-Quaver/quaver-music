@@ -39,7 +39,6 @@ const loaders = {
   "/album": () => import("./album").then((m) => m.default),
   "/settings": () => import("./settings").then((m) => m.default),
   "/log": () => import("./log").then((m) => m.default),
-  "/user": () => import("./user").then((m) => m.default),
   "/login": () => import("./login").then((m) => m.default),
 } satisfies Record<string, Loader>;
 

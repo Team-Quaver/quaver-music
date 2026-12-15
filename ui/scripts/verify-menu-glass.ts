@@ -63,7 +63,7 @@ const guide = srcVendor("docs/plugin-author-guide.md");
 const aurora = srcVendor("marketplace/aurora/index.ts");
 
 /** 消费这套玻璃的菜单（含正在播放页「跳转歌手」次级面板） */
-const MENU_SELECTORS = [".ctx-menu", ".pb-qpop", ".pb-lpop", ".pb-volpop", ".tint-pop", ".np-menu", ".np-menu-sub-list", ".np-qinfo"];
+const MENU_SELECTORS = [".ctx-menu", ".user-pop", ".pb-qpop", ".pb-lpop", ".pb-volpop", ".tint-pop", ".np-menu", ".np-menu-sub-list", ".np-qinfo"];
 const NO_COMMENT = /\/\*[\s\S]*?\*\//g;
 const noComments = (s: string) => s.replace(NO_COMMENT, "");
 
