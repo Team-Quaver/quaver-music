@@ -1,14 +1,14 @@
 # deb：x86_64(amd64) 与 aarch64(arm64) 共用；loong 由 packages/debian/loong.yml 继承。
-# 依赖发行版 mpv + ffmpeg + pipewire。
+# ffmpeg + pipewire 是硬依赖；mpv 是可选的弱依赖（Recommends，未装时走随包 Liino 或渲染层兜底）。
 extends: file:../packages/electron-builder-base.yml
 deb:
   packageName: quaver-music
   packageCategory: sound
   depends:
-    - mpv
     - ffmpeg
     - pipewire
-  recommends: []
+  recommends:
+    - mpv
   # AppStream Metainfo：安装到 /usr/share/metainfo，桌面环境的软件中心靠它识别应用。
   fpm:
     - ../packages/linux/red.0w0.quaver.metainfo.xml=/usr/share/metainfo/red.0w0.quaver.metainfo.xml

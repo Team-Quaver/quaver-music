@@ -1,10 +1,17 @@
 # pacman：x86_64 与 aarch64 共用；文件名统一到 x86_64/aarch64。
+# ffmpeg + pipewire 是硬依赖；mpv 是可选的弱依赖（optdepends，未装时走随包 Liino 或渲染层兜底）。
 extends: file:../packages/electron-builder-base.yml
+# fpm 1.17.0 的 pacman 模板读错属性名（pacman_opt_depends / pacman_optional_depends），
+# --pacman-optional-depends 不会落进 .PKGINFO；钩子按同一份 fpm 配置补齐 optdepend 并重建 .MTREE。
+# 见 ui/scripts/patch-pacman-optional-depends.cjs。
+afterAllArtifactBuild: ./scripts/patch-pacman-optional-depends.cjs
 pacman:
   packageName: quaver-music
   depends:
-    - mpv
     - ffmpeg
     - pipewire
   compression: zstd
+  fpm:
+    - --pacman-optional-depends
+    - "mpv: 备用音频播放引擎"
   artifactName: Quaver-${version}-${arch}.pkg.tar.zst

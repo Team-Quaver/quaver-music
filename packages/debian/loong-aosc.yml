@@ -12,10 +12,10 @@ deb:
   packageName: quaver-music
   packageCategory: sound
   depends:
-    - mpv
     - ffmpeg
     - pipewire
-  recommends: []
+  recommends:
+    - mpv
   fpm:
     - --architecture
     - loongarch64
