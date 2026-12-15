@@ -2,6 +2,7 @@
 //
 // 读：GET /user/created-songlists（PlaylistBaseRead，一次全量）
 // 写：POST /songlist/{dirid}/songs · DELETE /songlist/{dirid}/songs（PlaylistDetailWrite）
+//     POST /songlist/create · POST /songlist/rename · DELETE /songlist/{dirid}（PlaylistBaseWrite）
 //
 // 关键约定（实测得来，别想当然）：
 //  1. **dirid ≠ disstid**。写操作要 dirid（自建歌单的「目录 ID」，从 created-songlists 或
@@ -12,7 +13,7 @@
 //  3. tid 传歌单的 tid（= 列表里的 id）；不知道就 0，上游多数情况容得下。
 //  4. dirid=201 是「我喜欢」，与行内红心是同一份数据，故不列进「加入歌单」菜单。
 import { api, postJson } from "./api";
-import { getCachedSonglist, noteSonglistWrite } from "./songlist-detail";
+import { getCachedSonglist, noteSonglistRename, noteSonglistWrite } from "./songlist-detail";
 
 export interface MyPlaylist {
   /** disstid / tid（歌单详情页路由与写接口的 tid 用它） */
@@ -221,4 +222,41 @@ export async function createSonglist(
     dirid: Number(r.dirid) || 0,
     name: String(r.name || trimmed),
   };
+}
+
+/** 重命名自建歌单（POST /songlist/rename → PlaylistBaseWrite EditPlaylist）。
+ *
+ *  只提交 tid + name：服务端先按当前账号自建清单核对普通歌单，再读回当前简介/封面/标签/
+ *  可见性原样回送，只替换名称并写后读回确认（见 vendor/Typhoeus-go/qqmusic/modules/songlist.go）。
+ *  成功后强制回源刷新本地缓存（以服务端读回的正名为准），并同步已打开的歌单详情标题。 */
+export async function renameSonglist(
+  target: { id: number; dirid?: number; title?: string },
+  name: string,
+): Promise<{ tid: number; name: string }> {
+  const tid = Number(target?.id);
+
+  if (!Number(tid)) throw new Error("缺少歌单 id，无法重命名");
+  const trimmed = String(name ?? "").trim();
+
+  if (!trimmed) throw new Error("歌单名称不能为空");
+
+  if ([...trimmed].length > 20) throw new Error("歌单名称最长 20 个字");
+
+  const r = await postJson<{ ok?: boolean; tid?: number | string; dirid?: number | string; name?: string; verified?: boolean }>(
+    "/songlist/rename",
+    { tid, name: trimmed },
+  );
+
+  if (r?.ok !== true) throw new Error("重命名歌单未被上游接受");
+  const finalName = String(r.name || trimmed);
+
+  // 回源校准：服务端可能修正名称；刷新失败不影响写已生效的事实，手动补本地缓存。
+  await loadMySonglists(true).catch(() => {});
+  const hit = items?.find((x) => x.id === tid || (Number(target.dirid) > 0 && x.dirid === Number(target.dirid)));
+
+  if (hit) hit.title = finalName;
+  noteSonglistRename(tid, finalName);
+  emitMySonglistsChange();
+
+  return { tid: Number(r.tid) || tid, name: finalName };
 }

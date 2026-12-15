@@ -370,6 +370,7 @@ function playlistItems(ctx: SongMenuContext): Promise<MenuItem[]> | MenuItem[] {
         if (!name) return; // 取消建单 = 放弃这次加入
 
         const created = await createSonglist(name);
+
         // 用回源后的列表条目（上游可能改名/补 picurl）；没命中再退回创建响应
         const target = mySonglists().find((p) => p.dirid === created.dirid)
           ?? { id: created.id, dirid: created.dirid, title: created.name };

@@ -328,6 +328,22 @@ export function noteSonglistOrder(id: string | number, ordered: any[]): void {
   syncSonglistSoon(key);
 }
 
+/** 自建歌单改名写确认后的乐观跟进：同步详情缓存里的标题并广播，
+ *  打开中的该歌单页即时换上 new title（歌单成员与顺序不变，不触发整单重拉）。 */
+export function noteSonglistRename(id: string | number, title: string): void {
+  const key = String(id);
+
+  if (!title) return;
+  const hit = cache.get(key);
+
+  if (!hit) return;
+  hit.detail = {
+    ...hit.detail,
+    info: hit.detail.info ? { ...hit.detail.info, title } : hit.detail.info,
+  };
+  emit(key);
+}
+
 /** 安排一次写后增量回源（去抖：连点合并成最后一击后的一次）。 */
 export function syncSonglistSoon(id: string | number): void {
   const key = String(id);

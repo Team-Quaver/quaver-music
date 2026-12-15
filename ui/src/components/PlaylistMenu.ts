@@ -1,6 +1,6 @@
 // Quaver — 侧栏（主菜单栏）歌单右键菜单 + 双击播放
 //
-//   自建歌单：立即播放 / 插队播放 / 删除歌单
+//   自建歌单：立即播放 / 插队播放 / 重命名 / 删除歌单
 //   收藏歌单：立即播放 / 插队播放 / 取消收藏
 //   系统虚拟歌单（每日 30 首 / 我喜欢，挂在导航区）：立即播放 / 插队播放
 //   双击（以上同类）：立即播放该歌单
@@ -10,12 +10,12 @@
 // 自建歌单删除后侧栏条目由调用方经 onDeleted 摘除。
 import { api } from "../lib/api";
 import { player, type Song } from "../player";
-import { createSonglist, deleteSonglist } from "../lib/playlists";
+import { createSonglist, deleteSonglist, renameSonglist } from "../lib/playlists";
 import { toggleFavSonglist } from "../lib/favs";
 import { loadSonglistDetail } from "../lib/songlist-detail";
 import { sparklePlaylistMenuItems } from "../sparkle/registry";
 import { openMenuAt, type MenuItem } from "./SongMenu";
-import { showCreatePlaylistDialog } from "./CreatePlaylistDialog";
+import { showCreatePlaylistDialog, showRenamePlaylistDialog } from "./CreatePlaylistDialog";
 import { toast } from "../lib/toast";
 
 /** 侧栏歌单条目最小契约（自建列表是上游原样对象，收藏列表是 FavPlaylist） */
@@ -33,6 +33,8 @@ export interface PlaylistMenuOptions {
   kind: "created" | "fav";
   /** 删除成功后的回调（侧栏把条目摘掉并重画） */
   onDeleted?: (pl: PlaylistMenuTarget) => void;
+  /** 重命名成功后的回调（侧栏/打开中的歌单页即时换上正式读回的新标题） */
+  onRenamed?: (pl: PlaylistMenuTarget, title: string) => void;
 }
 
 /** 拉全歌单歌曲：复用歌单页的整单缓存（TTL 内不发请求），未命中/过期才分页回源。
@@ -165,6 +167,7 @@ export function openPlaylistMenu(
   ];
 
   if (opts.kind === "created") {
+    items.push(renameMenuItem(pl, opts));
     items.push({
       label: "删除歌单",
       danger: true,
@@ -197,6 +200,24 @@ export function openPlaylistMenu(
     songnum: Number(pl.songnum) || 0,
   }));
   openMenuAt(x, y, items, anchor);
+}
+
+/** 重命名菜单项（仅自建歌单）：浮窗预填当前标题 → renameSonglist 调 POST /songlist/rename
+ *  → 成功后数据层刷新缓存并广播，侧栏/集合页/打开中的歌单页同步换题。 */
+function renameMenuItem(pl: PlaylistMenuTarget, opts: PlaylistMenuOptions): MenuItem {
+  return {
+    label: "重命名",
+    disabled: !Number(pl.id),
+    run: async () => {
+      const name = await showRenamePlaylistDialog(pl.title);
+
+      if (!name || name === pl.title) return; // 取消或未改动：不发写请求
+      const r = await renameSonglist({ id: Number(pl.id), dirid: pl.dirid }, name);
+
+      opts.onRenamed?.(pl, r.name);
+      toast(`已重命名为「${r.name}」`);
+    },
+  };
 }
 
 /** 新建歌单交互流（侧栏「＋」按钮与歌单集合页分区头共用）：浮窗只收集歌单标题 →

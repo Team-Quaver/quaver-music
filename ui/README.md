@@ -292,6 +292,11 @@ CI 两道断言：暂存后 `bins.ts --check build-res/audio`；AppImage 产出�
   localStorage（`quaver.session.v1`，本地会话数据不是设置，与收藏同类），下次启动**挂流但不自动播**，
   按播放键从原处继续。两条硬约束：还原完成前不写盘（闸门 `sessionReady`，否则启动瞬间的空队列
   会覆盖存档）；用户先点了歌就放弃还原（用户意图优先）。
+- **自建歌单重命名**：侧栏「我创建的歌单」与歌单集合页右键菜单「重命名」
+  走浮窗输入新标题 → `lib/playlists.ts:renameSonglist` → Go sidecar `POST /songlist/rename`（只送 `{tid, name}`）。
+  后端按当前账号自建清单核对普通歌单（`dirId < 200`），用编辑页精确读法读回简介/封面/标签/可见性原样回送、
+  只替换 `dirNewName`，写后再读回确认名称已变且其他设置未变才返回 `verified:true`；写后失败不重试并标
+  `writeAttempted`/`verification:"unconfirmed"`。成功后刷新自建歌单缓存、广播集合页/侧栏，并同步已打开歌单页标题。
 - **歌单写入**（加入歌单 / 从歌单删除）走 Go sidecar `POST/DELETE /songlist/{dirid}/songs`
   （上游 `SonglistApi.add_songs` / `del_songs` 语义）—— **别拿「删除歌单」接口干这事**：那个删的是整个歌单
   （dirid 传错会删错单），移出一首歌只能是 del_songs。三条实测/文档约定：

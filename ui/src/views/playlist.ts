@@ -168,13 +168,27 @@ export default async function playlistView(root: HTMLElement, q: URLSearchParams
     tools.refreshCount();
   };
 
-  // 写后增量回源/别处增删（songlist-detail 侧）落定 → 打开中的本页即时跟进。
+  // 写后增量回源/别处增删/改名（songlist-detail 侧）落定 → 打开中的本页即时跟进。
   // 延一拍再动手：行内删除的淡出在同任务里先落地，多数变更到这里已自洽。
   // 仍不一致时：纯移除逐行淡出补齐，其余整表重画；有行在淡出则先跳过。
   const offFollow = onSonglistChange(id, () => {
     const cur = getCachedSonglist(id);
 
-    if (!cur || sameMids(painted, cur.songs)) return;
+    if (!cur) return;
+    // 标题改名（侧栏/集合页右键重命名）不改变歌单成员：只换标题与吸顶条，不重画列表。
+    const nextTitle = String(cur.info?.title ?? "");
+
+    if (nextTitle && nextTitle !== String(info?.title ?? name)) {
+      info = cur.info;
+      const nameEl = head.querySelector<HTMLElement>(".pl-name");
+
+      if (nameEl) nameEl.textContent = nextTitle;
+      const stickyName = sticky.bar.querySelector<HTMLElement>(".sticky-bar__name");
+
+      if (stickyName) stickyName.textContent = nextTitle;
+    }
+
+    if (sameMids(painted, cur.songs)) return;
 
     if (songlistReorderActive(rows)) return; // 拖拽中不整表重画（被拖行会连节点被换掉）；松手提交后自然对上
 

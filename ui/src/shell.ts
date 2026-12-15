@@ -588,6 +588,22 @@ function renderSidebarPlaylists(box: HTMLElement) {
 
       if (path === "/playlist" && String(query.get("id") ?? "") === String(x.id)) void renderRoute();
     },
+    onRenamed: (x, title) => {
+      const hit = sidebarCreated.find((p) => String(p.id) === String(x.id)
+        || (Number(x.dirid) > 0 && Number(p.dirid) === Number(x.dirid)));
+
+      if (hit) hit.title = title;
+      const { path, query } = currentRoute();
+
+      if (path === "/playlist" && String(query.get("id") ?? "") === String(x.id)) {
+        // 地址里的 name 只是展示参数；同步换掉，侧栏高亮按完整 hash 对齐。
+        try {
+          history.replaceState(null, "", `#/playlist?id=${encodeURIComponent(String(x.id))}&name=${encodeURIComponent(title)}`);
+        } catch { /* 受限环境：只更新侧栏与详情缓存 */ }
+      }
+
+      renderSidebarPlaylists(box);
+    },
   }, { always: true, action: addBtn, emptyHint: "还没有歌单，点 ＋ 新建" });
   // 收藏歌单取消收藏后由 favs 订阅重画（bootSidebar 已挂监听），这里不用回调
   group("收藏的歌单", favs ?? [], (x) => (x.nickname ? `${x.nickname} 创建` : ""), { kind: "fav" });
@@ -703,8 +719,10 @@ async function bootSidebar() {
     // 请求 —— 从集合页按钮、侧栏 ＋ 或右键菜单任一入口发起都经同一订阅同帧回灌。
     // 动态 import：lib/playlists 依赖 songlist-detail，别钉进壳层首屏静态闭包（同 playlistMenu）。
     void import("./lib/playlists")
-      .then(({ onMySonglistsChange, mySonglists }) => {
+      .then(({ isMySonglistsLoaded, onMySonglistsChange, mySonglists }) => {
         onMySonglistsChange(() => {
+          // 缓存尚未拉过（或写后回源失败）时别把已画出的侧栏清空：数据层没有名单可用。
+          if (!isMySonglistsLoaded()) return;
           sidebarCreated = mySonglists().map((p) => ({
             id: p.id,
             dirid: p.dirid,
