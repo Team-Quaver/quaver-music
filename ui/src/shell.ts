@@ -12,6 +12,7 @@ import { syncMusicCacheSeed } from "./lib/music-cache";
 import { getSidebarCollapsed, setSidebarCollapsed, getSidebarWidth, setSidebarWidth } from "./lib/prefs";
 import { cfg } from "./lib/config";
 import { NAV_ITEMS, NAV_DEFAULT_ORDER } from "./lib/nav-items";
+import { getHistorySongs } from "./lib/history.ts";
 import { bindHResizer } from "./lib/resizer";
 import { sparkleSonglistGroups } from "./sparkle/registry";
 import { initSparkleMenuBar } from "./sparkle/menubar";
@@ -402,10 +403,10 @@ export function bootShell() {
   applyMaxState(!!csd?.isMaximized?.());
   csd?.onMaximized?.(applyMaxState);
 
-  // —— 每日 30 首 / 我喜欢：与侧栏歌单条目同一套交互 —— 双击立即播放，右键菜单含插队播放。
-  //    两者是系统虚拟歌单（没有固定 disstid 可翻页拉详情），取歌各走专用接口：
+  // —— 每日 30 首 / 我喜欢 / 历史播放：与侧栏歌单条目同一套交互 —— 双击立即播放，右键菜单含插队播放。
+  //    三者是系统虚拟歌单（没有固定 disstid 可翻页拉详情），取歌各走专用接口：
   //    每日走 /recommend/daily（30 首一把拿全）；我喜欢走 player 的预载缓存（loadLoved
-  //    自带 TTL 对账，多数时候直接命中，不打网络）。 ——
+  //    自带 TTL 对账，多数时候直接命中，不打网络）；历史播放直接读本地记录。 ——
   const VIRTUAL_LISTS = {
     "/daily": {
       id: "daily",
@@ -417,9 +418,14 @@ export function bootShell() {
       title: "我喜欢",
       fetch: async () => ((await player.loadLoved()) ? (player.likedCache ?? []) : []),
     },
+    "/history": {
+      id: "history",
+      title: "历史播放",
+      fetch: async () => getHistorySongs(),
+    },
   };
 
-  /** 导航项对应的系统虚拟歌单（只有 /daily 与 /liked 有）。 */
+  /** 导航项对应的系统虚拟歌单（每日 30 首 / 我喜欢 / 历史播放）。 */
   const virtualListOf = (route: string) => Object.entries(VIRTUAL_LISTS).find(([key]) => key === route)?.[1] ?? null;
 
   for (const a of frame.querySelectorAll<HTMLAnchorElement>(".nav a")) {

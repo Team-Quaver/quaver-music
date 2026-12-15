@@ -2,7 +2,7 @@
 //
 //   自建歌单：立即播放 / 插队播放 / 重命名 / 删除歌单
 //   收藏歌单：立即播放 / 插队播放 / 取消收藏
-//   系统虚拟歌单（每日 30 首 / 我喜欢，挂在导航区）：立即播放 / 插队播放
+//   系统虚拟歌单（每日 30 首 / 我喜欢 / 历史播放，挂在导航区）：立即播放 / 插队播放
 //   双击（以上同类）：立即播放该歌单
 //
 // 面板机制复用 SongMenu（body 常驻层 / 视口钳制 / 关闭时机齐全），本文件只管
@@ -119,9 +119,9 @@ export async function playPlaylistNext(pl: PlaylistMenuTarget) {
   return playSongsNext(pl.title, () => fetchPlaylistSongs(pl.id), playlistHash(pl));
 }
 
-/** 系统虚拟歌单（每日 30 首 / 我喜欢）的右键菜单：没有删除/取消收藏的尾巴，只有播放两兄弟。
+/** 系统虚拟歌单（每日 30 首 / 我喜欢 / 历史播放）的右键菜单：没有删除/取消收藏的尾巴，只有播放两兄弟。
  *  虚拟歌单没有固定的 disstid 可翻页拉详情，取歌由调用方给专用接口的 fetchSongs；
- *  id 是它的稳定标识（daily / liked），只给插件菜单项的 ctx 用。 */
+ *  id 是它的稳定标识（daily / liked / history），只给插件菜单项的 ctx 用。 */
 export function openVirtualPlaylistMenu(
   x: number,
   y: number,
@@ -130,8 +130,8 @@ export function openVirtualPlaylistMenu(
   anchor?: HTMLElement,
   id = "virtual",
 ) {
-  // 虚拟歌单的来源就是它自己的路由（daily / liked）；id 不是已知路由时不猜，交给 playList 按当时路由捕获
-  const source = id === "daily" || id === "liked" ? `#/${id}` : undefined;
+  // 虚拟歌单的来源就是它自己的路由（daily / liked / history）；id 不是已知路由时不猜，交给 playList 按当时路由捕获
+  const source = id === "daily" || id === "liked" || id === "history" ? `#/${id}` : undefined;
 
   const items: MenuItem[] = [
     { label: "立即播放", note: "替换当前队列", run: () => playSongsNow(title, fetchSongs, source) },

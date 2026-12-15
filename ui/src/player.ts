@@ -21,6 +21,7 @@ import { expandTtmlUrl, fetchTtml, ttmlMissCached, ttmlMissRemember } from "./li
 import { WebTransport, createEngineTransport, EngineTransport, type Transport, type TransportEvent, type AudioDeviceInfo, type EngineMode } from "./lib/transport";
 import { normalizeEqState, type EqState } from "../electron/audio/eq-config.ts";
 import { clearSession, loadSession, saveSession } from "./lib/session";
+import { recordHistorySong } from "./lib/history.ts";
 import { dayKey, daySeed, shuffleOrder, step, walk } from "./lib/shuffle";
 import { coerceLyricToLrc, lyricLinesToLrc, lyricLinesToText, parseLrc, type LyricLine } from "./lyric";
 import type {SparkleKaraokeLine, SparkleKaraokeProvider} from "@quaver/sparkle";
@@ -256,6 +257,8 @@ class Player {
   private playSeq = 0;   // startCurrent 竞态令牌：换曲即作废上一轮
   /** 换后端后的首轮 startCurrent：interrupt 不再向刚建好的新引擎发 stop（见 interrupt 注释）。 */
   private suppressInterruptStop = false;
+  /** 本轮起播是否已记入历史播放：缓冲恢复也会再发 playing，不能重复写盘/刷新时间。 */
+  private historyKey = "";
   /** 账号边界代际：登出时 +1。跨登录周期晚到的取链/起播结果一律作废，
    *  即使它碰巧落在同一个 mid 上也不能写回新账号的播放器。 */
   private accountSeq = 0;
@@ -373,6 +376,9 @@ class Player {
         this.endGate.reset();
         this.clearStartWatchdog();
         this.listenReporter?.setPlaying(true);
+
+        // 历史播放：以「真正出声」为准，在线 / 无限电台 / 本地 / 微云全部经过这里。
+        this.rememberCurrent();
 
         if (this.loading) { this.loading = false; this.error = ""; this.notify(); }
 
@@ -1261,7 +1267,16 @@ class Player {
     if (stop) { try { this.transport.stop(); } catch { /* noop */ } }
   }
 
-  /** 当前流对应的听歌时长上报目标；本地/NAS 曲目和异常 URL 一律返回 null。 */
+  /** 把当前曲记入历史播放（同一轮起播/缓冲恢复只记一次；换歌或重新起播会清空 historyKey）。 */
+  private rememberCurrent() {
+    const s = this.current;
+
+    if (!s?.mid || this.historyKey === s.mid) return;
+    this.historyKey = s.mid;
+    recordHistorySong(s);
+  }
+
+  /** 流对应的听歌时长上报目标；本地/NAS 曲目和异常 URL 一律返回 null。 */
   private listenTargetOf(s: Song, url: string): ListenReportTarget | null {
     const prefix = "/api/stream/";
 
@@ -1323,6 +1338,8 @@ class Player {
 
   private async startCurrent(resumeTo = 0, autoplay = true, overrideTier?: string) {
     const s = this.current;
+    // 新的起播轮次：允许这一轮出声时重新写入历史（同一首换音质/重试也一样按最新时间记）。
+    this.historyKey = "";
     // 「无音质源」的预检只跑一次：已有兜底源时不再重复匹配。
     const fallbackPreflight = !!s && !overrideTier && !this.fallbackSong && !hasPlayableTier(s);
     // PCM 兼容模式切歌时先让旧曲继续出声，等新流链就绪后由 transport.load
@@ -1436,6 +1453,10 @@ class Player {
       }
 
       if (account !== this.accountSeq || seq !== this.playSeq || this.current !== s) return;
+
+      // 起播链路已经走通（引擎等 canplay/playing 再补也无妨）：记入历史播放。
+      if (autoplay) this.rememberCurrent();
+
       // 引擎的 loadfile 现在异步下发：invoke 返回只代表命令被接收，真正能播要等
       // file-loaded → canplay/playing。这里不能急着熄 loading，否则起播看门狗会
       // 在「命令已收、文件还没打开」的窗口里失去判据。其它后端维持原语义。
