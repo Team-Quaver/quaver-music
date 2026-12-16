@@ -83,9 +83,11 @@ function patchArchive(archive, deps) {
     const tmpArchive = `${archive}.tmp`;
     const ordered = [".PKGINFO", ".MTREE", ...entries.filter((name) => name !== ".PKGINFO")];
 
+    // bsdtar 用 --uid/--gid（--owner/--group 是 GNU tar 的写法，旧版 libarchive
+    // 不认识；fpm 的 tar_cmd 实际优先调 GNU tar，所以它那边能过）。
     execFileSync(
       "bsdtar",
-      ["--zstd", "--numeric-owner", "--owner", "0", "--group", "0", "-cf", tmpArchive, ...ordered],
+      ["--zstd", "--numeric-owner", "--uid", "0", "--gid", "0", "-cf", tmpArchive, ...ordered],
       { cwd: work },
     );
     renameSync(tmpArchive, archive);
