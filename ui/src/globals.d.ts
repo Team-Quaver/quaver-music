@@ -22,11 +22,11 @@ interface UpdateProgressPayload {
   total: number;
 }
 
-/** Linux 包管理器安装结束（主进程在终端里的命令退出后推）。 */
+/** Linux 包管理器安装结束（主进程确认后执行安装命令，结束后推）。 */
 interface UpdateInstallDonePayload {
   id: string;
   ok: boolean;
-  /** 拿到了退出码（false = 终端被关 / 超时） */
+  /** 拿到了退出码（false = 脚本中止 / 超时） */
   completed: boolean;
   /** 安装成功、安装包已自动删除 */
   removed: boolean;

@@ -278,8 +278,12 @@ export interface UpdateReply {
   deduped?: boolean;
   /** AppImage 原位替换时发现当前文件已是目标版本。 */
   alreadyReplaced?: boolean;
-  /** 包管理器命令（手动执行兜底 / 已起终端时的展示）。 */
+  /** 包管理器命令（手动执行兜底 / 已确认安装时的展示）。 */
   command?: string;
+  /** 用户在 kdialog/zenity 确认框里点了取消（不启动安装、不算失败）。 */
+  canceled?: boolean;
+  /** 确认安装所用的对话框工具（kdialog / zenity）。 */
+  via?: string;
   /** 单条 release（fetch-release 分支）。 */
   release?: { tag?: string; name?: string; body?: string; prerelease?: boolean; assets?: ReadonlyArray<{ name: string; browser_download_url: string; size?: number; sha256?: string }> };
   /** 平台档案（platform 分支）。 */

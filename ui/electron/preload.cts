@@ -197,7 +197,7 @@ contextBridge.exposeInMainWorld("quaverUpdate", {
     ipcRenderer.on("quaver:update-progress", (_e: Electron.IpcRendererEvent, p: UpdateProgress) => {
       try { cb(p); } catch (err) { console.warn("update progress failed", err); }
     }),
-  // 包管理器安装结束（deb/rpm/pacman/flatpak 在终端里跑完）：渲染层据此问是否退出应用
+  // 包管理器安装结束（deb/rpm/pacman/flatpak 确认后跑完）：渲染层据此在 Electron 内确认是否重启
   onInstallDone: (cb: (p: UpdateInstallDone) => void) =>
     ipcRenderer.on("quaver:update-install-done", (_e: Electron.IpcRendererEvent, p: UpdateInstallDone) => {
       try { cb(p); } catch (err) { console.warn("update install-done failed", err); }

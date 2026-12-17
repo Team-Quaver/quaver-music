@@ -11,8 +11,8 @@
 //      的 sha256 是否已等于目标，是则直接复用（deduped=true），一个字节都不走网络；
 //   3. 安装收尾：AppImage 原位替换（**文件名保持旧文件原名** —— 桌面项 / 快捷方式的 Exec
 //      都指向旧路径，改名即断链）、Windows NSIS 静默安装（装完自动拉起新版）、
-//      deb/rpm/pacman/flatpak 在终端里交给发行版包管理器（下载完 → 命令安装 → 删包 → 问是否退出），
-//      mac dmg 交给系统默认应用打开；
+//      deb/rpm/pacman/flatpak 下载后先经 kdialog/zenity 确认，再执行发行版包管理器
+//      （命令安装 → 删包 → Electron 内确认重启），mac dmg 交给系统默认应用打开；
 //   4. 平台档案：报告运行方式（$APPIMAGE 在位 = AppImage；/.flatpak-info = Flatpak；否则发行版包）
 //      与架构，以及是否商店托管（store=spark/linglong —— APM 琥珀 / 如意玲珑容器里更新由商店
 //      推送，渲染层据此不挑包、不下载），渲染层据此挑安装包。
@@ -21,12 +21,12 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { access, chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { hostname, tmpdir } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
-  installCommandFor, isLinuxPkgKind, LINUX_PKG_SUFFIX, LINUX_PKG_TOOLS,
+  installCommandFor, isLinuxPkgKind, isUserFlatpakInfo, LINUX_CONFIRM_TOOLS, LINUX_PKG_SUFFIX, LINUX_PKG_TOOLS,
   shellQuote, type LinuxPkgKind,
 } from "../src/lib/update-core.ts";
 
@@ -91,7 +91,7 @@ async function linuxPkgKind(): Promise<string | null> {
 
   // Flatpak 沙箱：根目录 /.flatpak-info 在位 = Flatpak 安装。必须先于 os-release —— 沙箱里
   // /etc/os-release 是 runtime 的（freedesktop 基座是 Fedora 系），拿宿主发行版口径判 deb/rpm 是错的。
-  // Flatpak 走与 deb/rpm 相同的方式：挑 .flatpak 离线 bundle → 落「下载」目录 → 终端里 flatpak install。
+  // Flatpak 走与 deb/rpm 相同的方式：挑 .flatpak 离线 bundle → 落「下载」目录 → 确认后 flatpak install。
   if (await inFlatpakSandbox()) return "flatpak";
   let text = "";
 
@@ -178,78 +178,105 @@ async function findPkgTool(kind: LinuxPkgKind): Promise<{ tool: string; path: st
   return null;
 }
 
-// ——— Linux：在用户终端里跑发行版包管理器 ———
-// 应用自己不提权、不弹 pkexec 的原生框：把命令交给终端，用户看得全过程、也能按提示输密码。
-// waits=true 的终端**前台运行**子命令（按常规窗口关闭即进程退出），于是子进程 exit 可以作为
-// 「用户关窗放弃」的信号；客户端/服务器型终端（gnome-terminal 等）开窗就返回，标 false ——
-// 那种情况下只认脚本写的退出码文件，child exit 只说明「窗口已开」，绝不能当作失败。
-const TERMINALS: ReadonlyArray<{ bin: string; args: readonly string[]; waits: boolean }> = [
-  { bin: "gnome-terminal", args: ["--wait", "--"], waits: true },
-  { bin: "konsole", args: ["--nofork", "-e"], waits: true },
-  { bin: "xfce4-terminal", args: ["--disable-server", "-x"], waits: true },
-  { bin: "mate-terminal", args: ["-x"], waits: false },
-  { bin: "lxterminal", args: ["-e"], waits: false },
-  { bin: "qterminal", args: ["-e"], waits: false },
-  { bin: "tilix", args: ["-e"], waits: false },
-  { bin: "terminator", args: ["-x"], waits: false },
-  { bin: "sakura", args: ["-x"], waits: false },
-  { bin: "kitty", args: [], waits: true },
-  { bin: "alacritty", args: ["-e"], waits: true },
-  { bin: "wezterm", args: ["start", "--"], waits: true },
-  { bin: "foot", args: [], waits: true },
-  { bin: "xterm", args: ["-e"], waits: true },
-  { bin: "x-terminal-emulator", args: ["-e"], waits: false },
-];
+// ——— Linux：确认后跑发行版包管理器 ———
+// 下载完成先弹 kdialog / zenity 确认（优先 kdialog）；用户点「安装」才真正执行包管理器命令。
+// 应用不把命令丢进终端：命令在后台直接执行（apt/dnf/zypper/pacman 经 pkexec 弹一次图形提权，
+// flatpak 自己经 polkit 提权），退出码决定成败，成功后删除安装包。
 
-/** 终端里那条脚本：执行安装命令 → 成功就删掉安装包 → 把退出码写进状态文件 →
- *  失败时停住等回车（别让报错一闪而过）。
- *  删包放在脚本里而不是主进程：用户可能装完立刻退出 / 重启应用，主进程的 watcher 会随之消失，
- *  而终端里这条 shell 还活着 —— 清理必须由它兜底。主进程随后再 rmQuiet 一次（幂等）。 */
+/** 等一个原生确认对话框退出：0=确认，其余=取消/关闭。 */
+function runConfirmDialog(bin: string, args: readonly string[]): Promise<{ spawned: boolean; code: number | null }> {
+  return new Promise((resolve) => {
+    let child: ChildProcess;
+
+    try {
+      child = spawn(bin, [...args], { stdio: "ignore" });
+    } catch { resolve({ spawned: false, code: null }); return; }
+
+    let settled = false;
+
+    const finish = (spawned: boolean, code: number | null) => {
+      if (settled) return;
+      settled = true;
+      resolve({ spawned, code });
+    };
+
+    child.once("error", () => finish(false, null));
+    child.once("exit", (code) => finish(true, code));
+  });
+}
+
+/** 用 zenity/kdialog 确认安装更新包；优先 kdialog，其次 zenity。 */
+async function confirmLinuxInstall(path: string): Promise<{ ok: boolean; canceled?: boolean; tool?: string; error?: string }> {
+  const text = `已下载 Quaver Music 更新包：\n${basename(path)}\n\n是否立即安装更新？安装完成后会自动删除安装包。`;
+
+  for (const tool of LINUX_CONFIRM_TOOLS) {
+    const bin = await findOnPath(tool);
+
+    if (!bin) continue;
+
+    const args = tool === "kdialog"
+      ? ["--title", "Quaver 更新", "--yesno", text, "--yes-label", "安装", "--no-label", "取消"]
+      : ["--question", "--title", "Quaver 更新", "--text", text, "--ok-label", "安装", "--cancel-label", "取消"];
+
+    const r = await runConfirmDialog(bin, args);
+
+    if (!r.spawned) continue;
+
+    if (r.code === 0) return { ok: true, tool };
+
+    return { ok: false, canceled: true, tool };
+  }
+
+  return { ok: false, error: "找不到 kdialog 或 zenity，无法弹出安装确认框" };
+}
+
+/** 当前 Flatpak 是不是用户级安装（~/.local/share/flatpak）——决定 flatpak install 是否带 --user。 */
+async function flatpakUserLevel(): Promise<boolean> {
+  try {
+    const info = await readFile("/.flatpak-info", "utf8");
+
+    return isUserFlatpakInfo(info, {
+      home: homedir(),
+      dataHome: process.env.XDG_DATA_HOME,
+      userDir: process.env.FLATPAK_USER_DIR,
+    });
+  } catch { return false; }
+}
+
+/** 一次性安装脚本：执行安装命令 → 成功就删掉安装包 → 把退出码写进状态文件。
+ *  删包放在脚本里而不是只靠主进程：用户装完立刻退出 / 重启应用时，主进程的 watcher 可能没了，
+ *  这条 shell 仍然活着，清理由它兜底。主进程随后再 rmQuiet 一次（幂等）。 */
 function buildInstallScript(command: string, stateFile: string, pkgPath: string) {
   return [
     "#!/bin/sh",
     "# Quaver 更新：由应用生成的一次性安装脚本",
-    "printf '\\n\\033[1mQuaver 更新\\033[0m\\n\\n'",
     command,
     "rc=$?",
     `[ "$rc" -eq 0 ] && rm -f -- ${shellQuote(pkgPath)}`,
     `printf '%s\\n' "$rc" > ${shellQuote(stateFile)}`,
-    `if [ "$rc" -ne 0 ]; then printf '\\n安装失败（退出码 %s），可复制上方输出排查。按回车关闭窗口…\\n' "$rc"; read -r _; fi`,
     'rm -f -- "$0"',
     'exit "$rc"',
     "",
   ].join("\n");
 }
 
-/** 起终端跑脚本：按候选顺序试，第一个能 spawn 成功的就算数。
- *  waits=该终端是否前台跟着子命令（决定 child exit 能不能当「关窗放弃」）。
- *  全部起不来 → null（渲染层转成「手动执行」提示）。 */
-async function startInstaller(
-  script: string,
-): Promise<{ child: ChildProcess; via: string; waits: boolean } | null> {
-  for (const t of TERMINALS) {
-    const bin = await findOnPath(t.bin);
+/** 启动安装脚本（不经过终端）。spawn 失败返回 null（渲染层转成「手动执行」提示）。 */
+async function startInstaller(script: string): Promise<ChildProcess | null> {
+  const child = spawn("/bin/sh", [script], { detached: true, stdio: "ignore" });
 
-    if (!bin) continue;
-    const child = spawn(bin, [...t.args, "sh", script], { detached: true, stdio: "ignore" });
+  const started = await new Promise<boolean>((resolve) => {
+    child.once("error", () => resolve(false));
+    child.once("spawn", () => resolve(true));
+  });
 
-    const started = await new Promise<boolean>((resolve) => {
-      child.once("error", () => resolve(false));
-      child.once("spawn", () => resolve(true));
-    });
+  if (!started) return null;
 
-    if (!started) continue;
-
-    return { child, via: t.bin, waits: t.waits };
-  }
-
-  return null;
+  return child;
 }
 
-/** 脚本把退出码写到状态文件；这里等它出现。waits=true 且子进程先退出 = 用户关窗放弃，
- *  再给 2s 落盘余量后按「未完成」收尾。 */
+/** 脚本把退出码写到状态文件；这里等它出现。子进程先退出但状态文件没落盘 = 脚本异常中止。 */
 async function waitForExitCode(
-  file: string, child: ChildProcess, opts: { waits: boolean; timeoutMs: number },
+  file: string, child: ChildProcess, opts: { timeoutMs: number },
 ): Promise<{ rc: number | null; gone: boolean }> {
   const deadline = Date.now() + opts.timeoutMs;
   let exited = false;
@@ -264,8 +291,7 @@ async function waitForExitCode(
       if (/^\d+$/.test(text)) return { rc: Number(text), gone: false };
     } catch { /* 还没写 */ }
 
-    // 前台终端已退出但状态文件还没出现：给它 2s 落盘余量，仍没有就算用户关窗放弃了
-    if (opts.waits && exited && Date.now() - exitAt > 2000) return { rc: null, gone: true };
+    if (exited && Date.now() - exitAt > 2000) return { rc: null, gone: true };
 
     await new Promise((r) => setTimeout(r, 400));
   }
@@ -276,11 +302,11 @@ async function waitForExitCode(
 const INSTALL_TIMEOUT_MS = 30 * 60 * 1000;
 
 /** 盯着安装结果：成功 → 删掉安装包；然后无论成败都推一条 quaver:update-install-done 给渲染层，
- *  由弹窗问「现在退出应用完成更新吗」。 */
+ *  由弹窗在 Electron 内确认是否立即重启。 */
 async function watchInstall(o: {
-  id: string; path: string; stateFile: string; script: string; child: ChildProcess; waits: boolean;
+  id: string; path: string; stateFile: string; script: string; child: ChildProcess;
 }, log: (...args: unknown[]) => void) {
-  const { rc, gone } = await waitForExitCode(o.stateFile, o.child, { waits: o.waits, timeoutMs: INSTALL_TIMEOUT_MS });
+  const { rc, gone } = await waitForExitCode(o.stateFile, o.child, { timeoutMs: INSTALL_TIMEOUT_MS });
   const ok = rc === 0;
 
   if (ok) await rmQuiet(o.path);  // 装好了，安装包没用了 —— 自动清理
@@ -290,7 +316,7 @@ async function watchInstall(o: {
     ok,
     completed: rc !== null,
     removed: ok,
-    error: ok ? "" : rc !== null ? `安装命令以退出码 ${rc} 结束` : gone ? "安装没有完成（终端已关闭）" : "安装超时",
+    error: ok ? "" : rc !== null ? `安装命令以退出码 ${rc} 结束` : gone ? "安装脚本被意外中止" : "安装超时",
   };
 
   log(`[quaver] update: install finished (${ok ? "ok" : payload.error})${ok ? `, removed ${o.path}` : ""}`);
@@ -572,11 +598,9 @@ export function setupUpdaterIPC({ log }: { log: (...args: unknown[]) => void }) 
         return { ok: true };
       }
 
-      // Linux deb/rpm/pacman/flatpak：下载完的包交给**用户终端里**的发行版包管理器。
-      // 应用自己不提起任何权限 —— 权限提升由命令里的 pkexec（或 flatpak 自带的 polkit）在终端里做，
-      // 用户能看见全部输出、也能按提示输密码。本 op 只负责起终端并立刻返回；安装结果在后台
-      // 盯着脚本写的退出码文件，落地后**删除安装包**并推 quaver:update-install-done 给渲染层，
-      // 由弹窗问用户「现在退出应用完成更新吗」。
+      // Linux deb/rpm/pacman/flatpak：下载完先经 kdialog/zenity 确认，再直接在后台执行包管理器。
+      // 调用方会等确认框的结果；用户取消返回 canceled，确认后才起脚本并立刻返回，由后台 watcher
+      // 等退出码文件，成功删除安装包并推 quaver:update-install-done，弹窗在 Electron 内确认重启。
       if (op === "install-linux-package") {
         if (process.platform !== "linux") return { ok: false, error: "只有 Linux 走包管理器安装" };
         const kind = msg?.kind;
@@ -585,13 +609,15 @@ export function setupUpdaterIPC({ log }: { log: (...args: unknown[]) => void }) 
         const path = String(msg?.path ?? "");
         const suffix = LINUX_PKG_SUFFIX[kind];
 
-        // 包必须是「下载」目录里的绝对路径且后缀对得上：这条命令会在终端里执行，路径校验别松。
+        // 包必须是「下载」目录里的绝对路径且后缀对得上：这条命令会在后台执行，路径校验别松。
         if (!isAbsolute(path) || !path.endsWith(suffix)) return { ok: false, error: `安装包路径不合法（应为 ${suffix} 的绝对路径）` };
+        const root = process.getuid?.() === 0;
+        const user = kind === "flatpak" ? await flatpakUserLevel() : false;
         const tool = await findPkgTool(kind);
 
         if (!tool) {
           // 工具不在 PATH：把「本该执行的那条命令」给用户（按首选工具写），让他在自己的终端里试
-          const fallback = installCommandFor(kind, LINUX_PKG_TOOLS[kind][0], path, { root: process.getuid?.() === 0 });
+          const fallback = installCommandFor(kind, LINUX_PKG_TOOLS[kind][0], path, { root, user });
 
           return {
             ok: false,
@@ -603,7 +629,15 @@ export function setupUpdaterIPC({ log }: { log: (...args: unknown[]) => void }) 
           };
         }
 
-        const command = installCommandFor(kind, tool.tool, path, { root: process.getuid?.() === 0 });
+        const command = installCommandFor(kind, tool.tool, path, { root, user });
+        const confirm = await confirmLinuxInstall(path);
+
+        if (!confirm.ok) {
+          if (confirm.canceled) return { ok: false, canceled: true, error: "已取消安装" };
+
+          return { ok: false, error: confirm.error ?? "无法确认安装", command };
+        }
+
         const id = String(msg?.id ?? "") || `inst-${Date.now()}`;
         const stamp = `${process.pid}-${Date.now()}`;
         const stateFile = join(tmpdir(), `quaver-install-${stamp}.rc`);
@@ -615,13 +649,13 @@ export function setupUpdaterIPC({ log }: { log: (...args: unknown[]) => void }) 
         if (!started) {
           await rmQuiet(script);
 
-          return { ok: false, error: "没有可用的终端程序，请在终端里手动执行下面的命令", command };
+          return { ok: false, error: "无法启动安装脚本，请在终端里手动执行下面的命令", command };
         }
 
-        log(`[quaver] update: installing ${path} via ${started.via}（${tool.tool}）`);
-        void watchInstall({ id, path, stateFile, script, child: started.child, waits: started.waits }, log);
+        log(`[quaver] update: confirmed by ${confirm.tool}; installing ${path}（${tool.tool}${user ? " --user" : ""}）`);
+        void watchInstall({ id, path, stateFile, script, child: started }, log);
 
-        return { ok: true, id, command, via: started.via };
+        return { ok: true, id, command, via: confirm.tool };
       }
 
       // Linux deb/rpm → xdg-open（默认应用，通常是发行版的图形包安装器）；
@@ -653,6 +687,8 @@ export function setupUpdaterIPC({ log }: { log: (...args: unknown[]) => void }) 
       // 而 AppImage 里它指向只读挂载点（/tmp/.mount_*/quaver）——旧镜像随宿主退出即卸载，重启
       // 要么重跑旧构建、要么因挂载点消失压根起不来（这正是「替换更新看着没生效」的根因）。
       // 把 execPath 指到 $APPIMAGE 本体，让运行时重新挂载刚替换好的新镜像。其余平台沿用默认。
+      // 退出走 app.quit()（优雅退出：before-quit / will-quit 清理 sidecar / 音频 / 托盘 / 热键），
+      // 不再用 app.exit(0) 跳过收尾。
       if (op === "relaunch") {
         const appimage = process.env.APPIMAGE;
 
@@ -663,7 +699,7 @@ export function setupUpdaterIPC({ log }: { log: (...args: unknown[]) => void }) 
           app.relaunch();
         }
 
-        app.exit(0);
+        app.quit();
 
         return { ok: true };
       }

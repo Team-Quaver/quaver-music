@@ -1132,14 +1132,15 @@ Exec 写死「当前 electron + 仓库 ui/」，落进 `applications/` 就是启
 链路拆三块：纯逻辑 `src/lib/update-core.ts`（版本判定 / 挑包 / 更新日志渲染 / 包管理器命令构造，
 `scripts/verify-update.ts` 直接跑它）、编排 `src/lib/updater.ts`、执行端 `electron/update.ts`。
 **只有 AppImage 是原子更新**（同目录临时文件 → `rename` 原位替换，文件名不变，桌面项照旧有效，
-重启把 `execPath` 指到 `$APPIMAGE` 本体）。其余 Linux 形态一律「下载 → 终端里跑包管理器」：
+重启把 `execPath` 指到 `$APPIMAGE` 本体）。其余 Linux 形态一律「下载 → 弹框确认 → 后台跑包管理器 →
+成功删包 → Electron 内确认重启」：下载完成后优先用 `kdialog`、其次 `zenity` 弹确认框，用户确认后才执行：
 
 | 形态 | 命令（路径为绝对路径，单引号转义） |
 | --- | --- |
-| deb 系 | `pkexec apt install <包>`（备选 `pkexec oma install <包>`） |
-| RPM 系 | `pkexec zypper install <包>`（备选 `pkexec dnf install <包>`） |
-| pacman | `pkexec pacman -U <包>`（已是 root 时去掉 `pkexec`） |
-| Flatpak | `flatpak install <包>`（polkit 由 flatpak 自己弹，**不要**再包 pkexec） |
+| deb 系 | `pkexec apt install <包> -y`（备选 `pkexec oma install <包> -y`） |
+| RPM 系 | `pkexec zypper in <包> -y`（备选 `pkexec dnf in <包> -y`） |
+| pacman | `pkexec pacman -U --noconfirm <包>`（已是 root 时去掉 `pkexec`） |
+| Flatpak | `flatpak install --or-update -y --noninteractive [--user] <包>`（用户级安装据 `/.flatpak-info` 的 `app-path` 判出后带 `--user`；polkit 由 flatpak 自己弹，**不要**再包 pkexec） |
 
 - **Windows 首装可自选目录**：打包配置是 assisted NSIS（`packages/windows/x86-arm.yml` 的
   `oneClick: false` + `allowToChangeInstallationDirectory: true`）。应用内更新仍走 `/S` 静默安装；
@@ -1150,15 +1151,16 @@ Exec 写死「当前 electron + 仓库 ui/」，落进 `applications/` 就是启
   os-release，沙箱里的那份是 runtime 的），否则按 `/etc/os-release` 的 ID/ID_LIKE 过
   Arch 系 → deb 系 → RPM 系。渲染层把这个值当 `pickAsset` 的 `prefer`，缺档宁可返回 null
   走「打开发布页」，也不回退 AppImage（跑在 deb 安装里的进程换不了 AppImage 本体）。
-- 命令只由 `update-core.installCommandFor()` 构造，主进程不许手拼；安装工具按 `LINUX_PKG_TOOLS`
-  探 PATH，工具与终端都缺席时把命令原样交给弹窗，让用户自己开终端执行。
-- 终端脚本（`buildInstallScript`）负责：跑命令 → 成功即 `rm -f` 安装包 → 写退出码到状态文件 →
-  失败时 `read` 停住（报错别一闪而过）。**删包必须留在脚本里**：用户装完就退出应用时主进程的
-  watcher 已经没了，只有终端里这条 shell 还活着。
+- 命令只由 `update-core.installCommandFor()` / `installArgvFor()` 构造，主进程不许手拼；安装工具按
+  `LINUX_PKG_TOOLS` 探 PATH，确认框按 `LINUX_CONFIRM_TOOLS`（kdialog 优先、zenity 兜底）探 PATH；
+  缺少确认框或安装工具时把命令原样交给弹窗，让用户自己开终端执行。
+- 不再起终端。确认通过后主进程把一次性脚本（`buildInstallScript`）交给 `/bin/sh` 后台执行：跑命令 →
+  成功即 `rm -f` 安装包 → 写退出码到状态文件。**删包必须留在脚本里**：用户装完就退出应用时主进程的
+  watcher 已经没了，只有这条 shell 还活着（主进程成功后再 `rmQuiet` 一次，幂等双保险）。
 - 主进程 `watchInstall` 盯状态文件，推 `quaver:update-install-done`（ok / completed / removed）。
-  前台型终端（`--wait`/`--nofork` 一类）的 child 退出才等于「用户关窗放弃」；客户端/服务器型
-  （gnome-terminal 等）开窗就返回，只认状态文件，别把 child exit 当失败。
-  「下载」目录）。弹窗关掉后结果仍在 `updater.ts` 里以 toast 兜底，不静默吞掉。
+  弹窗关掉后结果仍在 `updater.ts` 里以 toast 兜底，不静默吞掉。
+- 安装成功后在 Electron 弹窗内确认「立即重启」；`relaunch` 走 `app.relaunch()` + `app.quit()` 优雅退出
+  （不要用 `app.exit(0)` 跳过 `before-quit` / `will-quit` 的 sidecar、音频、托盘、热键清理）。
 
 ## 打包与首屏（Rolldown · 动态加载 · 内存）
 
