@@ -259,7 +259,8 @@ ok("Go sidecar: 写接口要求登录态（走 needLogin 的 call2）",
   re(src.app, /a\.call2\(\s*func\(\) \(bool, error\) \{\s*return a\.songlist\.AddSongs/));
 
 // 视图接线：歌单页提供 dirid/tid/removable，删除后计数 -1 且行淡出
-ok("views: 歌单页把 dirid/tid/removable 交给行", re(src.views, /playlist: \{\s*dirid: Number\(info\?\.dirid \?\? 0\),\s*tid: Number\(info\?\.id \?\? 0\)/) && has(src.views, "removable: own"));
+ok("views: 歌单页把 dirid/tid/removable 交给行", re(src.views, /const playlistCtx = \{\s*dirid: Number\(info\?\.dirid \?\? 0\),\s*tid: Number\(info\?\.id \?\? 0\),/)
+  && has(src.views, "removable: own") && has(src.views, "playlist: playlistCtx"));
 
 ok("views: 只有自有歌单才 removable", re(src.views, /Number\(info\?\.creator\?\.musicid\) === myId/));
 

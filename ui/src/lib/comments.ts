@@ -140,8 +140,12 @@ function normalizeComment(raw: any): CommentItem | null {
   };
 }
 
-/** 热评 / 最新列表的 data 同形：CommentList.{Comments,HasMore,Total} + 顶层 TotalCmNum。 */
-function parsePage(data: any, fallbackSeq: string): CommentPage {
+/**
+ * 热评 / 最新列表的 data 同形：CommentList.{Comments,HasMore,Total} + 顶层 TotalCmNum
+ * （全曲评论总数）。回复列表（GetReplyCommentList）只有 CommentList.Total 是回复数，
+ * 顶层 TotalCmNum 恒为 0（续页 CommentList.Total 也会报 0），不能跨接口拿它兜底。
+ */
+function parsePage(data: any, fallbackSeq: string, fallbackTotal?: number | string): CommentPage {
   const d = data ?? {};
   const cl = d.CommentList ?? {};
   const rawList = Array.isArray(cl.Comments) ? cl.Comments : [];
@@ -158,7 +162,7 @@ function parsePage(data: any, fallbackSeq: string): CommentPage {
   return {
     comments,
     hasMore: isTrue(cl.HasMore),
-    total: toNum(cl.Total ?? d.TotalCmNum),
+    total: toNum(cl.Total ?? fallbackTotal),
     lastSeq,
   };
 }
@@ -173,7 +177,7 @@ export async function fetchHotComments(
   const q = new URLSearchParams({ page: String(page), num: String(num), last_seq: lastSeq });
   const d = await api(`/song/${songId}/comments/hot?${q.toString()}`);
 
-  return parsePage(d, lastSeq);
+  return parsePage(d, lastSeq, d?.TotalCmNum);
 }
 
 /** 最新评论；lastSeq 为上一页最后一条 SeqNo（首页传空串）。 */
@@ -186,7 +190,7 @@ export async function fetchNewComments(
   const q = new URLSearchParams({ page: String(page), num: String(num), last_seq: lastSeq });
   const d = await api(`/song/${songId}/comments/new?${q.toString()}`);
 
-  return parsePage(d, lastSeq);
+  return parsePage(d, lastSeq, d?.TotalCmNum);
 }
 
 /**
@@ -194,8 +198,8 @@ export async function fetchNewComments(
  *
  * 热评 / 最新列表里的 `SubComments` 只是预览（通常 1 条，且没有发布时间），
  * 手机端看到的整串回复要单独拉。page 从 1 开始；续页靠 lastSeq（上一页最后一条
- * SeqNo），首页传空串。`total` 以首页 CommentList.Total 为准，调用方用
- * 「已加载条数 < total」判断还有没有。
+ * SeqNo），首页传空串。`total` 只认回复接口自己的 CommentList.Total：上游首页给
+ * 回复总数、带游标的续页实测报 0，调用方需要缓存首页的 total 来判断还有没有。
  */
 export async function fetchCommentReplies(
   rootId: string,
@@ -211,6 +215,7 @@ export async function fetchCommentReplies(
 
   const d = await api(`/comment/replies?${q.toString()}`);
 
+  // 回复接口的顶层 TotalCmNum 是歌曲评论域字段（实测恒为 0），不能当回复数兜底。
   return parsePage(d, lastSeq);
 }
 
@@ -222,11 +227,11 @@ export function commentBadge(count: number): string {
 const countCache = new Map<number, { count: number; view: string; at: number }>();
 const countFlight = new Map<number, Promise<CommentCount>>();
 
-/** 计数接口 data → { count, badge, view }；response 层缺失时退回顶层 TotalCmNum。 */
+/** 计数接口 data → { count, badge, view }；response 层缺失时退回顶层 count。 */
 function toCount(data: any): CommentCount {
   const d = data ?? {};
   const resp = d.response ?? d;
-  const count = toNum(resp.count ?? d.TotalCmNum);
+  const count = toNum(resp.count);
   const view = String(resp.count_view ?? "");
 
   return { count, badge: commentBadge(count), view };
@@ -295,6 +300,13 @@ export async function addComment(songId: number, content: string, replyCmId?: st
   }
 
   return r;
+}
+
+/** 取出 addComment 抛出的 VerifyUrl（评论过频 / 需验证码时由上游返回）；没有返回空串。 */
+export function commentVerifyUrl(e: any): string {
+  if (!(e instanceof Error) || !("verifyUrl" in e)) return "";
+
+  return String(e.verifyUrl ?? "");
 }
 
 /** 点赞 / 取消点赞。praise=true 点赞；失败由调用方做乐观回滚。 */

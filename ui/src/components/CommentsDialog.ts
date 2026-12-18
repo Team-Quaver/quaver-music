@@ -11,7 +11,7 @@ import { queueSourceLabel } from "../lib/queue-source";
 import { toast } from "../lib/toast";
 import {
   resolveSongId, fetchHotComments, fetchNewComments, fetchCommentReplies, fetchCommentCount,
-  addComment, setCommentPraise, deleteComment, formatCommentTime, REPLY_PAGE_SIZE,
+  addComment, commentVerifyUrl, setCommentPraise, deleteComment, formatCommentTime, REPLY_PAGE_SIZE,
   type CommentItem, type CommentPage,
 } from "../lib/comments";
 import "./dialog.css";
@@ -55,6 +55,8 @@ interface ReplyState {
   seq: string;
   /** 上次加载时持有的评论对象；整页重载换了对象就据此重头拉 */
   ref: CommentItem | null;
+  /** 回复接口首页 CommentList.Total（续页上游报 0，必须记住首页值） */
+  total: number;
   hasMore: boolean;
   loaded: boolean;
   loading: boolean;
@@ -62,7 +64,7 @@ interface ReplyState {
 }
 
 const newReplyState = (): ReplyState => ({
-  page: 0, seq: "", ref: null, hasMore: true, loaded: false, loading: false, error: "",
+  page: 0, seq: "", ref: null, total: 0, hasMore: true, loaded: false, loading: false, error: "",
 });
 
 let active: { overlay: HTMLElement; close: () => void } | null = null;
@@ -92,6 +94,7 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
   const replyStates = new Map<string, ReplyState>();
   let tab: "hot" | "new" = "hot";
   let total = 0;
+  let dismissed = false;
   // rootId 只在回复子评论时有用：刷新整串回复要回到它所属的顶级评论。
   let replyTo: { id: string; nick: string; rootId: string } | null = null;
   let sending = false;
@@ -117,6 +120,7 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
       <div class="cmt-list" data-role="list"></div>
       <div class="cmt-compose">
         <div class="cmt-replyhint" data-role="replyhint" hidden></div>
+        <div class="cmt-verify" data-role="verify" hidden></div>
         <div class="cmt-inputrow">
           <textarea class="cmt-input" data-role="input" rows="1" maxlength="500" placeholder="说点什么…"></textarea>
           <button class="upd-primary cmt-send" type="button" data-role="send">发送</button>
@@ -142,6 +146,7 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
   const input = $<HTMLTextAreaElement>('[data-role="input"]');
   const sendBtn = $<HTMLButtonElement>('[data-role="send"]');
   const replyHint = $<HTMLElement>('[data-role="replyhint"]');
+  const verifyEl = $<HTMLElement>('[data-role="verify"]');
 
   // —— 渲染 ——
   function avatarHtml(c: CommentItem): string {
@@ -210,6 +215,7 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
 
   /** 滚到底/列表还没撑满容器时自动续页（无限接续）；有 hasMore 且未在加载才触发。 */
   function maybeAutoFill(): void {
+    if (dismissed) return;
     const st = tabs[tab];
 
     if (!songId || st.loading || !st.hasMore || !!st.error) return;
@@ -262,6 +268,7 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
 
   // —— 加载 ——
   async function loadTab(t: "hot" | "new", append: boolean): Promise<void> {
+    if (dismissed) return;
     const st = tabs[t];
 
     if (!songId || st.loading) return;
@@ -281,6 +288,7 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
         ? await fetchHotComments(songId, page, 20, append ? st.seq : "")
         : await fetchNewComments(songId, page, 20, append ? st.seq : "");
 
+      if (dismissed) return;
       let added = res.comments;
 
       if (append) {
@@ -302,19 +310,22 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
       // 页面自带的 total 只在计数还没回来时先占位。
       if (res.total > 0 && total <= 0) { total = res.total; updateTotal(); }
     } catch (e) {
+      if (dismissed) return;
       st.error = `评论加载失败：${errText(e)}`;
     } finally {
       st.loading = false;
 
-      if (tab === t) renderList(append);
+      if (!dismissed && tab === t) renderList(append);
     }
   }
 
   async function refreshCount(): Promise<void> {
-    if (!songId) return;
+    if (dismissed || !songId) return;
 
     try {
       const cc = await fetchCommentCount(songId, true);
+
+      if (dismissed) return;
       total = cc.count;
       updateTotal();
     } catch { /* 计数刷新失败不打断阅读 */ }
@@ -398,6 +409,7 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
 
   /** 补全某条评论的回复串：首次替换预览，之后按游标续页。 */
   async function loadReplies(id: string): Promise<void> {
+    if (dismissed) return;
     const copies = itemsWithId(id);
 
     if (!copies.length) return;
@@ -411,6 +423,7 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
     if (st.loaded && root !== st.ref) {
       st.page = 0;
       st.seq = "";
+      st.total = 0;
       st.hasMore = true;
       st.loaded = false;
     }
@@ -424,6 +437,8 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
 
     try {
       const res = await fetchCommentReplies(id, page, st.seq);
+
+      if (dismissed) return;
       const seen = new Set(st.loaded ? root.sub.map((x) => x.id) : []);
       const added = res.comments.filter((x) => !seen.has(x.id));
       const sub = st.loaded ? root.sub.concat(added) : res.comments;
@@ -433,21 +448,26 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
       st.seq = res.lastSeq || st.seq;
       st.ref = root;
       st.loaded = true;
-      // 上游 HasMore 并不可靠（实测末页常报 0、也有报 1 的），以首页 Total 为准；
+
+      // 回复接口只有首页 CommentList.Total 可信（续页实测报 0），记住它，
+      // 不拿评论列表接口的 root.replyCnt 兜底 —— 那是另一接口的字段，只用于打开前展示。
+      if (res.total > 0) st.total = res.total;
+
+      // 上游 HasMore 并不可靠（实测末页常报 0、也有报 1 的），以回复接口首页 Total 为准；
       // 拿不到 Total 时退化成「本页还有新增就继续」，重复页会因 added 为空自然停住。
-      const total = res.total > 0 ? res.total : root.replyCnt;
-
       st.hasMore = added.length > 0
-        && (total > 0 ? sub.length < total : res.comments.length >= REPLY_PAGE_SIZE);
+        && (st.total > 0 ? sub.length < st.total : res.comments.length >= REPLY_PAGE_SIZE);
 
-      if (res.total > 0) {
-        for (const c of copies) c.replyCnt = Math.max(c.replyCnt, res.total);
+      if (st.total > 0) {
+        for (const c of copies) c.replyCnt = Math.max(c.replyCnt, st.total);
       }
     } catch (e) {
+      if (dismissed) return;
       st.error = `回复加载失败：${errText(e)}`;
     } finally {
       st.loading = false;
-      renderList(true);
+
+      if (!dismissed) renderList(true);
     }
   }
 
@@ -509,6 +529,40 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
     }
   }
 
+  function openVerifyPage(url: string): void {
+    const bridge = window.quaverCommentVerify;
+
+    if (!bridge) {
+      window.open(url, "_blank", "noopener,noreferrer");
+
+      return;
+    }
+
+    void bridge.open(url).then((r) => {
+      if (!r?.ok) toast(`无法打开验证页面：${r?.error ?? "未知错误"}`, "err");
+    }).catch((e) => toast(`无法打开验证页面：${errText(e)}`, "err"));
+  }
+
+  function hideVerifyBar(): void {
+    verifyEl.hidden = true;
+    verifyEl.textContent = "";
+  }
+
+  function showVerifyBar(message: string, url: string): void {
+    verifyEl.hidden = false;
+    verifyEl.textContent = "";
+    const text = document.createElement("span");
+
+    text.textContent = message;
+    const btn = document.createElement("button");
+
+    btn.type = "button";
+    btn.className = "cmt-verify-open";
+    btn.textContent = "去验证";
+    btn.onclick = () => openVerifyPage(url);
+    verifyEl.append(text, btn);
+  }
+
   async function send(): Promise<void> {
     if (sending) return;
 
@@ -525,10 +579,13 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
       const target = replyTo;
 
       await addComment(songId, content, target?.id);
+
+      if (dismissed) return;
       toast(target ? "回复已发送" : "评论已发送");
       input.value = "";
       input.style.height = "";
       clearReply();
+      hideVerifyBar();
 
       if (target) {
         // 回复不改变「最新」列表（回复只挂在根评论下）：留在当前页签，
@@ -554,7 +611,13 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
 
       void refreshCount();
     } catch (e) {
-      toast(errText(e), "err");
+      const msg = errText(e);
+      const verifyUrl = commentVerifyUrl(e);
+
+      toast(msg, "err");
+
+      if (verifyUrl) showVerifyBar(msg, verifyUrl);
+      else hideVerifyBar();
     } finally {
       sending = false;
       sendBtn.disabled = false;
@@ -625,6 +688,9 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
   };
 
   const onInputKey = (e: KeyboardEvent) => {
+    // 中文输入法组合期间按 Enter 是「上屏候选词」，不是提交评论（含部分 IME 的 keyCode 229）
+    if (e.isComposing || e.keyCode === 229) return;
+
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); }
   };
 
@@ -636,7 +702,8 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
   replyHint.addEventListener("click", onListClick);
   listEl.addEventListener("error", onImgError, true);
   // 无限接续：滚到底自动取下一页（maybeAutoFill 自带 loading/hasMore 门闩）
-  listEl.addEventListener("scroll", () => maybeAutoFill(), { passive: true });
+  const onListScroll = () => maybeAutoFill();
+  listEl.addEventListener("scroll", onListScroll, { passive: true });
   overlay.querySelector(".cmt-tabbar")!.addEventListener("click", onTabClick);
   input.addEventListener("input", onInput);
   input.addEventListener("keydown", onInputKey);
@@ -649,9 +716,14 @@ export function showCommentsDialog(song: any, sourceHash?: string | null): Promi
   const closed = new Promise<void>((r) => { resolveClosed = r; });
 
   function close(): void {
-    if (!active) return;
-    active = null;
+    if (dismissed) return;
+
+    dismissed = true;
+
+    if (active?.overlay === overlay) active = null;
+
     window.removeEventListener("keydown", onKey);
+    listEl.removeEventListener("scroll", onListScroll);
 
     const fin = () => overlay.remove();
 

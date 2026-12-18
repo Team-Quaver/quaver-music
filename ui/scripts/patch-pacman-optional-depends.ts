@@ -7,21 +7,20 @@
 // bsdtar mtree 参数重建 .MTREE（否则 pacman -Qkk 会报 .PKGINFO 摘要不一致）。
 //
 // 只处理 pacman 产物（.pkg.tar.zst）；未来 fpm 修好后按已有条目去重，不会重复写。
-"use strict";
-
-const { execFileSync } = require("node:child_process");
-const { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } = require("node:fs");
-const { tmpdir } = require("node:os");
-const { join } = require("node:path");
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const OPTION = "--pacman-optional-depends";
 
-function optionalDependsFromConfig(config) {
+/** 从 electron-builder 的 pacman.fpm 数组里抽出 `--pacman-optional-depends <dep>` / `=<dep>`。 */
+export function optionalDependsFromConfig(config: any): string[] {
   const fpm = config?.pacman?.fpm;
 
   if (!Array.isArray(fpm)) return [];
 
-  const deps = [];
+  const deps: string[] = [];
 
   for (let i = 0; i < fpm.length; i++) {
     const arg = String(fpm[i]);
@@ -36,11 +35,14 @@ function optionalDependsFromConfig(config) {
   return deps.filter(Boolean);
 }
 
-function patchArchive(archive, deps) {
+export function patchArchive(archive: string, deps: string[]): void {
   const work = mkdtempSync(join(tmpdir(), "quaver-pacman-optdepends-"));
 
   try {
-    execFileSync("bsdtar", ["-xpf", archive, "-C", work]);
+    // 解包/重打包都不带 xattr：CI runner 的 /tmp 常带 SELinux seclabel，bsdtar 默认会把
+    // LIBARCHIVE.xattr.security.selinux 写进 pax 扩展头（每个 member 都变胖，GNU tar
+    // 还会刷警告）。--no-xattrs 让产物只保留文件本体，换台机器复现也一致。
+    execFileSync("bsdtar", ["--no-xattrs", "-xpf", archive, "-C", work]);
 
     const pkginfoPath = join(work, ".PKGINFO");
     const pkginfo = readFileSync(pkginfoPath, "utf8");
@@ -83,11 +85,11 @@ function patchArchive(archive, deps) {
     const tmpArchive = `${archive}.tmp`;
     const ordered = [".PKGINFO", ".MTREE", ...entries.filter((name) => name !== ".PKGINFO")];
 
-    // bsdtar 用 --uid/--gid（--owner/--group 是 GNU tar 的写法，旧版 libarchive
-    // 不认识；fpm 的 tar_cmd 实际优先调 GNU tar，所以它那边能过）。
+    // 统一归零所有权：--numeric-owner + --uid/--gid 0 让归档里始终是数字 uid/gid 0
+    // （bsdtar 也认 --owner/--group，实测两者 exit 0；差别只在不解数字时的显示名）。
     execFileSync(
       "bsdtar",
-      ["--zstd", "--numeric-owner", "--uid", "0", "--gid", "0", "-cf", tmpArchive, ...ordered],
+      ["--no-xattrs", "--zstd", "--numeric-owner", "--uid", "0", "--gid", "0", "-cf", tmpArchive, ...ordered],
       { cwd: work },
     );
     renameSync(tmpArchive, archive);
@@ -96,9 +98,9 @@ function patchArchive(archive, deps) {
   }
 }
 
-async function afterAllArtifactBuild(buildResult) {
+export async function afterAllArtifactBuild(buildResult: any): Promise<string[]> {
   const deps = optionalDependsFromConfig(buildResult?.configuration ?? {});
-  const paths = buildResult?.artifactPaths ?? [];
+  const paths: string[] = buildResult?.artifactPaths ?? [];
 
   if (deps.length === 0) return [];
 
@@ -109,6 +111,4 @@ async function afterAllArtifactBuild(buildResult) {
   return [];
 }
 
-module.exports = afterAllArtifactBuild;
-
-module.exports.afterAllArtifactBuild = afterAllArtifactBuild;
+export default afterAllArtifactBuild;

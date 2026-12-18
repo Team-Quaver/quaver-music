@@ -38,6 +38,7 @@ const LOVED_DIRID = 201;
 
 let items: MyPlaylist[] | null = null; // null = 尚未加载
 let inflight: Promise<MyPlaylist[]> | null = null;
+let loadSeq = 0; // 最新发起的回源才可写缓存（force 可能跨过仍在飞的旧请求）
 
 // 自建歌单增删变更订阅：新建/删除成功后广播，侧栏与歌单集合页据此立即重建
 // （侧栏 sidebarCreated 与集合页网格各有一份本地状态，且变更可能从任一入口发起）。
@@ -63,8 +64,12 @@ export const isMySonglistsLoaded = () => items !== null;
 export async function loadMySonglists(force = false): Promise<MyPlaylist[]> {
   if (items && !force) return items;
 
-  if (inflight) return inflight;
-  inflight = (async () => {
+  // force 不能复用可能早于写请求发出的旧 flight；普通读取仍合流
+  if (inflight && !force) return inflight;
+
+  const seq = ++loadSeq;
+
+  const task = (async () => {
     const d: { playlists?: CreatedPlaylistWire[] } = await api("/user/created-songlists");
 
     return (d.playlists ?? [])
@@ -78,12 +83,17 @@ export async function loadMySonglists(force = false): Promise<MyPlaylist[]> {
       }));
   })();
 
-  try {
-    items = await inflight;
+  inflight = task;
 
-    return items;
+  try {
+    const next = await task;
+
+    // 只有最新一轮回源能写缓存；更早的旧 flight 晚到也不能覆盖新结果
+    if (seq === loadSeq) items = next;
+
+    return next;
   } finally {
-    inflight = null;
+    if (inflight === task) inflight = null;
   }
 }
 
@@ -212,16 +222,24 @@ export async function createSonglist(
 
   if (r?.ok !== true) throw new Error("新建歌单未被上游接受");
 
-  // 回源校准：创建响应只给 tid/dirId/dirName，缺列表展示用的 picurl/songnum；
-  // 刷新失败不影响「歌单已建成」这一事实（下次进集合页/重启侧栏也会自然拉到）。
-  await loadMySonglists(true).catch(() => {});
-  emitMySonglistsChange();
-
-  return {
+  const created = {
     id: Number(r.id) || 0,
     dirid: Number(r.dirid) || 0,
     name: String(r.name || trimmed),
   };
+
+  // 回源校准：创建响应只给 tid/dirId/dirName，缺列表展示用的 picurl/songnum；
+  // 刷新失败不影响「歌单已建成」这一事实，此时把已知的新条目并入本地缓存再广播，
+  // 不能照发刷新前的旧列表（否则侧栏会把「已创建」显示成没有新歌单）。
+  await loadMySonglists(true).catch(() => {});
+
+  if (created.dirid && items && !items.some((x) => x.dirid === created.dirid)) {
+    items = [...items, { id: created.id, dirid: created.dirid, title: created.name, picurl: "", songnum: 0 }];
+  }
+
+  if (items) emitMySonglistsChange();
+
+  return created;
 }
 
 /** 重命名自建歌单（POST /songlist/rename → PlaylistBaseWrite EditPlaylist）。
@@ -249,14 +267,21 @@ export async function renameSonglist(
 
   if (r?.ok !== true) throw new Error("重命名歌单未被上游接受");
   const finalName = String(r.name || trimmed);
+  const dirid = Number(r.dirid) || Number(target.dirid) || 0;
 
   // 回源校准：服务端可能修正名称；刷新失败不影响写已生效的事实，手动补本地缓存。
-  await loadMySonglists(true).catch(() => {});
-  const hit = items?.find((x) => x.id === tid || (Number(target.dirid) > 0 && x.dirid === Number(target.dirid)));
+  const reloaded = await loadMySonglists(true).then(() => true, () => false);
+
+  // id 是 tid（disstid）命名空间，dirid 是目录 ID 命名空间（两者不同，见文件头）；
+  // 两者都已知时必须同时命中，不能拿一个 ID 当另一个的回退，也不能用 OR 撞到别的歌单。
+  const hit = items?.find((x) => x.id === tid && (!dirid || x.dirid === dirid));
 
   if (hit) hit.title = finalName;
+
   noteSonglistRename(tid, finalName);
-  emitMySonglistsChange();
+
+  // 回源失败且没命中目标条目时不要广播旧列表（旧名会推回侧栏）
+  if (reloaded || hit) emitMySonglistsChange();
 
   return { tid: Number(r.tid) || tid, name: finalName };
 }

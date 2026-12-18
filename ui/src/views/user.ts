@@ -6,6 +6,7 @@
 import { api, escHtml, identityBadges } from "../lib/api";
 import { vipCardHtml, watchVip } from "../lib/vip.ts";
 import { resetFavSonglists } from "../lib/favs";
+import { clearHistory } from "../lib/history.ts";
 import { stopAccountSync } from "../lib/account-sync";
 import { resetSidebarUser } from "../shell";
 import { player } from "../player";
@@ -191,8 +192,9 @@ async function loadProfile(pop: HTMLElement, token: number) {
       stopVip = null;
       btn.disabled = true;
       btn.textContent = "正在退出…";
-      // 账号边界：队列与会话存档都不跨账号残留（含跳转/pagehide 的节流回写）
+      // 账号边界：队列、会话存档与历史播放都不跨账号残留（含跳转/pagehide 的节流回写）
       player.clearForLogout();
+      clearHistory();
       resetFavSonglists();
       stopAccountSync();
       resetSidebarUser();

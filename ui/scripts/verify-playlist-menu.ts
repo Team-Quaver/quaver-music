@@ -105,8 +105,10 @@ ok("shell: 菜单只挂自建/收藏两团（插件歌单组不挂）",
   re(src.shell, /group\("我创建的歌单", sidebarCreated, \(\) => "", \{[\s\S]{0,200}kind: "created"/)
   && re(src.shell, /group\("收藏的歌单", favs \?\? \[\], \(x\) => \(x\.nickname \? `\$\{x\.nickname\} 创建` : ""\), \{ kind: "fav" \}\)/));
 
-ok("shell: 自建歌单删除后从侧栏数据摘除并重画",
-  re(src.shell, /kind: "created",\s*onDeleted: \(x\) => \{[\s\S]{0,160}sidebarCreated\.splice\(at, 1\);[\s\S]{0,80}renderSidebarPlaylists\(box\);/));
+ok("shell: 自建歌单删除后由 mySonglists 订阅统一重画（onDeleted 不再手动摘/重画，避免双重重画）",
+  re(src.shell, /kind: "created",\s*onDeleted: \(x\) => \{\s*const \{ path, query \} = currentRoute\(\);/)
+  && !re(noComments(src.shell), /onDeleted: \(x\) => \{[\s\S]{0,300}(?:sidebarCreated\.splice|renderSidebarPlaylists\(box\))/)
+  && has(src.shell, "onMySonglistsChange(() => {"));
 
 ok("shell: 收藏歌单取消后不用回调（favs 订阅已负责重画）",
   !re(src.shell, /kind: "fav"[\s\S]{0,120}onDeleted/));
@@ -218,7 +220,7 @@ ok("views: 点击期间不再临时订阅（旧写法 off() 在 finally 里，�
   !re(noComments(views), /btn\.onclick = async \(\) => \{\s*const off = onFavSonglistsChange/));
 
 ok("views: playlistView 把退订登记交给 renderRoute（路由切换/打断丢弃不留死监听）",
-  re(views, /actions: await favSonglistButton\(\{[\s\S]{0,300}\}, cleanups\)\.catch\(\(\) => null\),/));
+  re(views, /actions: await favSonglistButton\(favMeta, cleanups\)\.catch\(\(\) => null\),/));
 
 ok("views: 两个带订阅的出口都返回 cleanup（空歌单早退 + 正常结束）",
   (views.match(/return \(\) => cleanups\.forEach\(\(f\) => f\(\)\);/g) ?? []).length >= 2);

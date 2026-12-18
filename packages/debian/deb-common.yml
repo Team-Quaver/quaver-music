@@ -1,0 +1,13 @@
+# deb 公共字段：x86_64/aarch64（arm-x86.yml）、loong64（loong.yml）与 AOSC 龙芯
+# （loong-aosc.yml）共用同一份依赖/包名口径，避免各配置各写一份后漂移。
+# 不把 fpm 数组放进来：各架构的 fpm 参数顺序不同（loong-aosc 的 --architecture 必须在
+# 第一个位置参数之前），而 electron-builder 的 extends 会把父 fpm 数组排在子数组前面。
+extends: file:../packages/electron-builder-base.yml
+deb:
+  packageName: quaver-music
+  packageCategory: sound
+  depends:
+    - ffmpeg
+    - pipewire
+  recommends:
+    - mpv

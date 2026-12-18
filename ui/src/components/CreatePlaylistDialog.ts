@@ -101,6 +101,9 @@ export function showPlaylistNameDialog(opts: PlaylistNameDialogOptions = {}): Pr
   };
 
   const onKey = (e: KeyboardEvent) => {
+    // 中文输入法组合期间 Enter/Esc 属于候选词操作，不能当成提交或关闭浮窗
+    if (e.isComposing || e.keyCode === 229) return;
+
     if (e.key === "Escape") { close(null); return; }
 
     if (e.key === "Enter" && e.target instanceof HTMLElement && e.target.tagName === "INPUT") {

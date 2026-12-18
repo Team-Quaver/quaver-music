@@ -344,7 +344,12 @@ export function NowPlaying(): HTMLElement {
     commentsLib.fetchCommentCount(id).then((cc) => {
       if (seq !== commentBadgeSeq || commentBadgeKey !== key) return;
       paintCommentBadge(cc.badge, cc.count);
-    }).catch(() => { if (seq === commentBadgeSeq) paintCommentBadge("", 0); });
+    }).catch(() => {
+      if (seq !== commentBadgeSeq || commentBadgeKey !== key) return;
+      // 失败后清空 key：否则同曲再次 sync 会被「key 未变」直接挡回，永远不再重拉
+      commentBadgeKey = "";
+      paintCommentBadge("", 0);
+    });
   }
 
   commentBtn.addEventListener("click", (e) => {

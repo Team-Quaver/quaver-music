@@ -155,6 +155,11 @@ contextBridge.exposeInMainWorld("quaverWeiyunAuth", {
   open: (url: string) => ask<BridgeReply>("quaver:weiyun-auth-open", url),
 });
 
+// 评论验证页：只允许打开腾讯 QQ 域名的 HTTPS 地址。
+contextBridge.exposeInMainWorld("quaverCommentVerify", {
+  open: (url: string) => ask<BridgeReply>("quaver:comment-verify-open", url),
+});
+
 // 凭证存储状态（只读、不含凭证本体）：确认这次走的是系统密钥管理器还是 0600 明文。
 contextBridge.exposeInMainWorld("quaverSecurity", {
   info: () => ask<CredentialInfoReply>("quaver:credential-info"),

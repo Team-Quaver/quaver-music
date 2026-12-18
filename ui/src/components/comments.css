@@ -137,6 +137,14 @@
 .cmt-compose { border-top: 1px solid var(--line); padding-top: 10px; }
 .cmt-replyhint { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; font-size: 11.5px; color: var(--ink2); }
 .cmt-replyhint b { color: var(--ink); font-weight: 600; }
+.cmt-verify { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; font-size: 11.5px; color: var(--ink2); }
+.cmt-verify[hidden] { display: none; }
+.cmt-verify-open {
+  margin-left: auto; flex: none; padding: 3px 10px; border-radius: 7px;
+  border: 1px solid var(--line); background: var(--card); color: var(--ink);
+  font: inherit; font-size: 11.5px; cursor: pointer;
+}
+.cmt-verify-open:hover { background: var(--hover); }
 .cmt-cancel-reply {
   margin-left: auto; border: 0; background: transparent; color: var(--ink2);
   font: inherit; font-size: 12px; cursor: pointer;

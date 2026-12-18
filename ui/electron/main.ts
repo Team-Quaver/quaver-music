@@ -1558,6 +1558,25 @@ ipcMain.handle("quaver:weiyun-auth-open", async (_e, rawUrl) => {
   }
 });
 
+// 评论验证页：上游在评论过频/需验证码时返回 VerifyUrl，交系统浏览器打开。
+// 只放行腾讯 QQ 域名的 HTTPS 地址，避免把上游字段变成任意 URL 启动器。
+ipcMain.handle("quaver:comment-verify-open", async (_e, rawUrl) => {
+  try {
+    const url = new URL(String(rawUrl ?? ""));
+    const host = url.hostname.toLowerCase();
+
+    if (url.protocol !== "https:" || (host !== "qq.com" && !host.endsWith(".qq.com")) || url.username || url.password) {
+      return { ok: false, error: "不是允许打开的评论验证地址" };
+    }
+
+    await shell.openExternal(url.toString());
+
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+});
+
 // 进程/内存自检：一次拍平所有事实源，渲染层只负责摆出来（口径说明写在 DebugPanel 里）。
 // 为什么不在渲染层自己量：Chromium 的多进程模型里，渲染层看不见主进程、GPU 进程与外部子进程。
 ipcMain.handle("quaver:metrics", () => {

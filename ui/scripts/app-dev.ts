@@ -9,6 +9,7 @@
 // 凭证交接管道都握在 Electron 主进程里。让主进程先拉 sidecar、再起 dev server，两边才同源。
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
+import { constants } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25,7 +26,16 @@ const child = spawn(electron, [".", ...process.argv.slice(2)], {
   },
 });
 
+const exitCodeForSignal = (signal: NodeJS.Signals | null) =>
+  signal ? 128 + (constants.signals[signal] ?? 0) : 0;
+
 const forward = (signal: NodeJS.Signals) => {
+  // 本进程也监听了同信号，不能靠 process.kill(pid, signal) 自杀 —— 会被自己的处理器接住，
+  // 进程挂在这里永不退出。
+  if (child.exitCode !== null || child.signalCode !== null) {
+    process.exit(exitCodeForSignal(signal));
+  }
+
   child.kill(signal);
 };
 
@@ -39,6 +49,5 @@ child.on("error", (e) => {
 });
 
 child.on("exit", (code, signal) => {
-  if (signal) process.kill(process.pid, signal);
-  else process.exit(code ?? 0);
+  process.exit(code ?? exitCodeForSignal(signal));
 });

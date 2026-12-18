@@ -952,8 +952,8 @@ jobs:
   #   deb/RPM 硬依赖 ffmpeg + pipewire，mpv 为弱依赖（Deb/RPM Recommends）。
   #   打包与其它 Linux 架构同一条 electron-builder 流水线，只在本 job 用 pnpm dlx
   #   临时运行 @loongdotjs 分支的 electron-builder / app-builder-lib / builder-util；
-  #   deb 配置 extends ARM/x86 的同一份文件（另出一份 loongarch64 的 AOSC 兼容包），
-  #   rpm 复用同一组字段（fpm 数组不能跨配置继承）。
+  #   deb 配置与 ARM/x86 共享 deb-common.yml 的同一组依赖字段（另出一份 loongarch64
+  #   的 AOSC 兼容包），rpm 复用同一组字段（fpm 数组不能跨配置继承）。
   #   运行环境需 ABI 2.0（new world：Debian sid / loongnix / openKylin 等）。
   frontend-linux-loong64:
     name: loong64 deb + rpm

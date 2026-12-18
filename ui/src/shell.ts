@@ -597,16 +597,13 @@ function renderSidebarPlaylists(box: HTMLElement) {
     for (const x of list) box.append(plItem(x, sub(x), menu));
   };
 
-  // 自建歌单删除成功后立即从侧栏数据摘掉并重画（deleteSonglist 同时 emit 变更，集合页/
-  // 回源订阅跟进）；正开着被删歌单的详情页则立刻重渲染回上游真实状态，不留「还在」的缓存。
+  // 自建歌单删除成功后由数据层 emit 经 bootSidebar 的 onMySonglistsChange 订阅统一重画侧栏
+  // （这里不再手动摘 sidebarCreated 或重画，否则与订阅叠成双重重画）；onDeleted 只补
+  // 「正开着被删歌单的详情页时立刻重渲染回上游真实状态」这一件事。
   // always：自建组标题行常驻分割线下方，即使删光也保留计数与「＋」新建入口。
   group("我创建的歌单", sidebarCreated, () => "", {
     kind: "created",
     onDeleted: (x) => {
-      const at = sidebarCreated.indexOf(x);
-
-      if (at >= 0) sidebarCreated.splice(at, 1);
-      renderSidebarPlaylists(box);
       const { path, query } = currentRoute();
 
       if (path === "/playlist" && String(query.get("id") ?? "") === String(x.id)) void renderRoute();

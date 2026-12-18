@@ -110,6 +110,10 @@ interface Window {
   quaverWeiyunAuth?: {
     open(url: string): Promise<{ ok: boolean; error?: string }>;
   };
+  /** 评论验证页：主进程仅放行腾讯 QQ 域名的 HTTPS URL。 */
+  quaverCommentVerify?: {
+    open(url: string): Promise<{ ok: boolean; error?: string }>;
+  };
 
   quaverUpdate?: {
     invoke(msg: UpdateInvokeMsg): Promise<import("../electron/bridge-types.ts").UpdateReply>;

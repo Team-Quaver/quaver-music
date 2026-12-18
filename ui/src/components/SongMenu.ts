@@ -19,8 +19,8 @@ import {
 // 本地曲元信息对话框只在点那一项时才需要（LocalImportDialog）：右键菜单常驻首屏闭包，
 // 这份代码留到 run 里现拉 —— 菜单开合不受影响，少一块常驻字节。
 import {
-  addSongToSonglist, createSonglist, isMySonglistsLoaded, loadMySonglists, mySonglists, removeSongFromSonglist,
-  type MyPlaylist,
+  addSongToSonglist, createSonglist, deleteSonglist, isMySonglistsLoaded, loadMySonglists, mySonglists,
+  removeSongFromSonglist, type MyPlaylist,
 } from "../lib/playlists";
 import { sparkleMenuItems } from "../sparkle/registry";
 import { queueSourceLabel } from "../lib/queue-source";
@@ -369,13 +369,40 @@ function playlistItems(ctx: SongMenuContext): Promise<MenuItem[]> | MenuItem[] {
 
         if (!name) return; // 取消建单 = 放弃这次加入
 
+        // 缺 song_id 时根本写不进歌单，别先去服务端白建一张空歌单
+        if (!ctx.song?.id) {
+          toast("这首歌缺少 song_id，无法加入歌单", "err");
+
+          return;
+        }
+
         const created = await createSonglist(name);
 
         // 用回源后的列表条目（上游可能改名/补 picurl）；没命中再退回创建响应
         const target = mySonglists().find((p) => p.dirid === created.dirid)
           ?? { id: created.id, dirid: created.dirid, title: created.name };
 
-        await addSongToSonglist(target, ctx.song);
+        try {
+          await addSongToSonglist(target, ctx.song);
+        } catch (e) {
+          const raw = e instanceof Error ? e.message : String(e);
+          // 新建与加入不是服务端原子事务：加入失败要把刚建的空歌单删掉，
+          // 否则账号里会白白留下一张空歌单。新歌单刚由当前账号创建，
+          // 80092 的「歌单不属于当前账号」分支不成立，只报歌曲侧被拒。
+          const reason = raw.includes("80092") ? "歌曲状态不允许写入（80092）" : raw;
+          const title = created.name || target.title;
+
+          try {
+            await deleteSonglist({ dirid: created.dirid, title });
+            toast(`加入新歌单失败：${reason}（已撤销新建的空歌单）`, "err");
+          } catch (delErr) {
+            const delReason = delErr instanceof Error ? delErr.message : String(delErr);
+            toast(`加入新歌单失败：${reason}；新建的空歌单「${title}」未能自动删除：${delReason}`, "err");
+          }
+
+          return;
+        }
+
         toast(`已加入新歌单「${target.title}」`);
       },
     }];
