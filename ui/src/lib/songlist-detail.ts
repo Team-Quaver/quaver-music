@@ -30,10 +30,13 @@ const SYNC_PAGE = 100;       // 增量窗口：单请求取「最近写入」的
 const PENDING_TTL = 120_000;
 const LS_WRITES_KEY = "quaver.songlist.writes.v1";
 const LS_ORDERS_KEY = "{{SECRET_ybztjohp}}";
+const LS_RENAMES_KEY = "quaver.songlist.renames.v1";
 
 interface Entry { detail: SonglistDetail; at: number }
 
 type WriteMark = { on: boolean; at: number };
+
+type RenameMark = { title: string; at: number };
 
 const cache = new Map<string, Entry>();
 
@@ -127,6 +130,51 @@ function orderOf(key: string): OrderMark | null {
   if (Date.now() - mark.at > PENDING_TTL) { orderMarks.delete(key); return null; }
 
   return mark;
+}
+
+// 改名庇护与增删/重排同款持久化：上游读侧标题也会滞后（详见文件头），整单回源与
+// 页面重载后都要按最近确认的标题校正，直到庇护过期。
+const renameMarks = (() => {
+  try {
+    // SAFETY: 写入端只有 persistRenames（title → RenameMark）；下面逐项校验 title 与时间戳
+    const raw = JSON.parse(localStorage.getItem(LS_RENAMES_KEY) ?? "{}") as Record<string, RenameMark>;
+    const now = Date.now();
+    const map = new Map<string, RenameMark>();
+
+    for (const [id, mark] of Object.entries(raw ?? {})) {
+      if (mark && mark.title && now - Number(mark.at) <= PENDING_TTL) {
+        map.set(id, { title: String(mark.title), at: Number(mark.at) });
+      }
+    }
+
+    return map;
+  } catch { return new Map<string, RenameMark>(); }
+})();
+
+function persistRenames() {
+  const now = Date.now();
+  const out: Record<string, RenameMark> = {};
+
+  for (const [id, mark] of renameMarks) if (now - mark.at <= PENDING_TTL) out[id] = mark;
+
+  try { localStorage.setItem(LS_RENAMES_KEY, JSON.stringify(out)); } catch { /* 配额满：庇护丢就丢，读侧旧标题可容忍 */ }
+}
+
+/** 当前有效的改名庇护（过期即删）。 */
+function renamedTitleOf(key: string): string | null {
+  const mark = renameMarks.get(key);
+
+  if (!mark) return null;
+
+  if (Date.now() - mark.at > PENDING_TTL) { renameMarks.delete(key); return null; }
+
+  return mark.title;
+}
+
+function withRenamedTitle(key: string, info: any): any {
+  const title = renamedTitleOf(key);
+
+  return info && title ? { ...info, title } : info;
 }
 
 function persistWrites() {
@@ -223,7 +271,14 @@ export async function loadSonglistDetail(id: string | number): Promise<SonglistD
       // 重排庇护：读侧可能还回旧顺序，按已确认顺序重排（增删庇护之后 —— 先对齐成员再对齐顺序）
       const mark = orderOf(key);
       const ordered = mark ? applyOrderMark(mark, songs) : songs;
-      const detail: SonglistDetail = { info: info ?? old?.info ?? null, songs: ordered, total: rec.total };
+
+      // 改名庇护：读侧标题可能滞后，按已确认标题校正（整单回源不能把新名冲回旧名）
+      const detail: SonglistDetail = {
+        info: withRenamedTitle(key, info ?? old?.info ?? null),
+        songs: ordered,
+        total: rec.total,
+      };
+
       cacheTouch(key, { detail, at: Date.now() });
       cacheTrim();
       emit(key);
@@ -328,6 +383,28 @@ export function noteSonglistOrder(id: string | number, ordered: any[]): void {
   syncSonglistSoon(key);
 }
 
+/** 自建歌单改名写确认后的乐观跟进：记改名庇护并排一次增量回源，同时同步详情缓存里的标题并广播，
+ *  打开中的该歌单页即时换上 new title（歌单成员与顺序不变，不触发整单重拉）。 */
+export function noteSonglistRename(id: string | number, title: string): void {
+  const key = String(id);
+
+  if (!title) return;
+  renameMarks.set(key, { title, at: Date.now() });
+  persistRenames();
+  syncTries.set(key, 0);
+  const hit = cache.get(key);
+
+  if (hit) {
+    hit.detail = {
+      ...hit.detail,
+      info: hit.detail.info ? { ...hit.detail.info, title } : hit.detail.info,
+    };
+    emit(key);
+  }
+
+  syncSonglistSoon(key);
+}
+
 /** 安排一次写后增量回源（去抖：连点合并成最后一击后的一次）。 */
 export function syncSonglistSoon(id: string | number): void {
   const key = String(id);
@@ -374,7 +451,7 @@ async function syncSonglist(key: string): Promise<void> {
       const merged = [...head, ...tail];
 
       const detail: SonglistDetail = {
-        info: old.info,
+        info: withRenamedTitle(key, old.info),
         songs: mark ? applyOrderMark(mark, merged) : merged,
         total: Math.max(rec.total, prevTotal),
       };

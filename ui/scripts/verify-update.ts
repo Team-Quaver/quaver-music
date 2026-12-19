@@ -256,7 +256,7 @@ section("安装包匹配");
   eq("非 sha256 digest → 空串", withDigest[2].sha256, "");
 }
 
-// ——— Linux 包管理器安装命令（下载完在终端里执行的那一条）———
+// ——— Linux 包管理器安装命令（下载后经 kdialog/zenity 确认再执行的那一条）———
 section("包管理器安装命令");
 
 {
@@ -269,19 +269,35 @@ section("包管理器安装命令");
 
   const p = "/home/a/Downloads/Quaver-2.0.0-amd64.deb";
 
-  eq("deb: pkexec apt install <abs>", C.installCommandFor("deb", "apt", p), `pkexec apt install '${p}'`);
-  eq("deb 系备选 oma", C.installCommandFor("deb", "oma", p), `pkexec oma install '${p}'`);
-  eq("rpm: pkexec dnf install <abs>", C.installCommandFor("rpm", "dnf", "/home/a/Q.rpm"), "pkexec dnf install '/home/a/Q.rpm'");
-  eq("rpm: zypper 同口径", C.installCommandFor("rpm", "zypper", "/home/a/Q.rpm"), "pkexec zypper install '/home/a/Q.rpm'");
-  eq("pacman: pacman -U <abs>（非 root 经 pkexec）", C.installCommandFor("pacman", "pacman", "/home/a/Q.pkg.tar.zst"), "pkexec pacman -U '/home/a/Q.pkg.tar.zst'");
-  eq("pacman: 已是 root 时不再 pkexec", C.installCommandFor("pacman", "pacman", "/home/a/Q.pkg.tar.zst", { root: true }), "pacman -U '/home/a/Q.pkg.tar.zst'");
-  eq("deb: root 时也不 pkexec", C.installCommandFor("deb", "apt", p, { root: true }), `apt install '${p}'`);
-  eq("flatpak: flatpak install <abs>（不提 pkexec，polkit 自己弹）", C.installCommandFor("flatpak", "flatpak", "/home/a/Q.flatpak"), "flatpak install '/home/a/Q.flatpak'");
+  eq("deb: pkexec apt install <abs> -y", C.installCommandFor("deb", "apt", p), `pkexec apt install '${p}' -y`);
+  eq("deb 系备选 oma", C.installCommandFor("deb", "oma", p), `pkexec oma install '${p}' -y`);
+  eq("rpm: pkexec dnf in <abs> -y", C.installCommandFor("rpm", "dnf", "/home/a/Q.rpm"), "pkexec dnf in '/home/a/Q.rpm' -y");
+  eq("rpm: zypper 同口径", C.installCommandFor("rpm", "zypper", "/home/a/Q.rpm"), "pkexec zypper in '/home/a/Q.rpm' -y");
+  eq("pacman: pacman -U --noconfirm <abs>（非 root 经 pkexec）", C.installCommandFor("pacman", "pacman", "/home/a/Q.pkg.tar.zst"), "pkexec pacman -U --noconfirm '/home/a/Q.pkg.tar.zst'");
+  eq("pacman: 已是 root 时不再 pkexec", C.installCommandFor("pacman", "pacman", "/home/a/Q.pkg.tar.zst", { root: true }), "pacman -U --noconfirm '/home/a/Q.pkg.tar.zst'");
+  eq("deb: root 时也不 pkexec", C.installCommandFor("deb", "apt", p, { root: true }), `apt install '${p}' -y`);
+  eq("flatpak: install --or-update -y --noninteractive <abs>（不提 pkexec，polkit 自己弹）",
+    C.installCommandFor("flatpak", "flatpak", "/home/a/Q.flatpak"),
+    "flatpak install --or-update -y --noninteractive '/home/a/Q.flatpak'");
+  eq("flatpak: 用户级安装带 --user",
+    C.installCommandFor("flatpak", "flatpak", "/home/a/Q.flatpak", { user: true }),
+    "flatpak install --or-update -y --noninteractive --user '/home/a/Q.flatpak'");
+  eq("installArgvFor 与展示命令同源（不经 shell 二次解释）",
+    C.installArgvFor("deb", "apt", "/home/a b's/Q.deb"),
+    ["pkexec", "apt", "install", "/home/a b's/Q.deb", "-y"]);
 
   check("包型白名单只认四种", C.isLinuxPkgKind("deb") && C.isLinuxPkgKind("pacman") && !C.isLinuxPkgKind("appimage") && !C.isLinuxPkgKind("exe"));
   check("工具候选：deb 优先 apt、备选 oma", JSON.stringify(C.LINUX_PKG_TOOLS.deb) === JSON.stringify(["apt", "oma"]));
   check("工具候选：rpm 优先 zypper、备选 dnf", JSON.stringify(C.LINUX_PKG_TOOLS.rpm) === JSON.stringify(["zypper", "dnf"]));
   check("后缀白名单：pacman 是复合后缀", C.LINUX_PKG_SUFFIX.pacman === ".pkg.tar.zst" && C.LINUX_PKG_SUFFIX.deb === ".deb");
+  eq("确认框工具：优先 kdialog，其次 zenity", [...C.LINUX_CONFIRM_TOOLS], ["kdialog", "zenity"]);
+  check("flatpak 用户级安装识别（~/.local/share/flatpak）",
+    C.isUserFlatpakInfo("[Instance]\napp-path=/home/a/.local/share/flatpak/app/red._0w0.quaver/x86_64/branch/c1/files\n", { home: "/home/a" }));
+  check("flatpak 用户级安装识别（XDG_DATA_HOME / FLATPAK_USER_DIR）",
+    C.isUserFlatpakInfo("runtime-path=/data/flatpak/runtime/org.foo/x86_64/1/c2/files\n", { dataHome: "/data" })
+    && C.isUserFlatpakInfo("app-path=/opt/flatpak/app/red._0w0.quaver/x86_64/branch/c1/files\n", { userDir: "/opt/flatpak" }));
+  check("flatpak 系统级安装不带 --user",
+    !C.isUserFlatpakInfo("[Instance]\napp-path=/var/lib/flatpak/app/red._0w0.quaver/x86_64/branch/c1/files\n", { home: "/home/a" }));
 }
 
 // ——— release notes 迷你渲染（第三方内容，注入面必须为零）———
@@ -484,6 +500,9 @@ section("安装收尾接线");
   // AppImage 原位替换后 app.relaunch() 默认重启的是只读挂载点里的旧构建 → 必须指到 $APPIMAGE 本体
   check("Linux: AppImage 重启把 execPath 指到 $APPIMAGE 本体",
     re(up, /app\.relaunch\(\{ execPath: appimage \}\)/) && has(up, "process.env.APPIMAGE"));
+  // 重启走优雅退出（app.quit 触发 before-quit / will-quit 清理），不再 app.exit(0) 硬切
+  check("Linux: 重启走优雅退出（app.relaunch + app.quit，不用 app.exit 跳过收尾）",
+    has(up, "app.quit()") && !has(up, "app.exit(0)"));
   // AppImage 自动更新只做原位替换：不再把更新交给 Gear Lever / AppManager
   check("AppImage: 已移除 Gear Lever / AppManager 联动",
     !has(up, "gearlever") && !has(up, "app-manager") && !has(up, "appimage-managers") && !has(up, "run-manager-update"));
@@ -504,32 +523,40 @@ section("安装收尾接线");
   check("包管理器更新: updater 下载模式按包型切 downloads",
     re(updater, /isPackageKind\(picked\.kind\) \? "downloads"/));
 
-  // 下载完不再交系统默认应用（xdg-open 会落到无关程序/静默失败）：改为在用户终端里跑包管理器
+  // 下载完不再交系统默认应用（xdg-open 会落到无关程序/静默失败）：改为确认后在后台跑包管理器
   check("包管理器更新: 下载完走 install-linux-package（不再 open-path 安装包）",
     re(updater, /ipc\.invoke\(\{ op: "install-linux-package", kind, path, id \}\)/)
     && !has(updater, 'if (kind === "deb" || kind === "rpm" || kind === "flatpak") return { type: "installer-downloaded"'));
-  check("包管理器更新: 弹窗有「安装中」与「是否退出」两态",
-    has(dialog, 'setMain("安装中…", false') && has(dialog, "现在退出 Quaver Music 完成更新吗"));
+  check("包管理器更新: 弹窗有「安装中」与「确认重启」两态",
+    has(dialog, 'setMain("安装中…", false') && has(dialog, "现在重启 Quaver Music 以使用新版本吗")
+    && has(dialog, 'setMain("立即重启", true') && has(dialog, "relaunchApp()"));
   check("包管理器更新: 失败时把命令回显出来，安装包留在下载目录",
     has(dialog, 'r.completed') && has(dialog, "安装包仍在"));
-  check("包管理器更新: 起不了终端退化成「手动执行命令」",
+  check("包管理器更新: 缺少确认框/安装工具退化成「手动执行命令」",
     has(dialog, 'step.type === "package-manual"') && re(dialog, /setMain\("知道了", true, close\)/));
 
-  // 安装走「系统包管理器在终端里跑」：探 PATH 找工具 → 生成一次性脚本 → 起终端 → 等退出码
+  // 安装走「下载 → kdialog/zenity 确认 → 后台直接跑包管理器」：不经过终端
   check("update.ts: 按包型探安装工具（deb→apt/oma、rpm→zypper/dnf、pacman、flatpak）",
     has(up, "async function findPkgTool") && has(up, "LINUX_PKG_TOOLS[kind]"));
-  check("update.ts: 命令由 installCommandFor 统一构造（不在主进程里手拼）",
-    has(up, "installCommandFor(kind, tool.tool, path, { root: process.getuid?.() === 0 })"));
-  check("update.ts: 终端脚本把退出码写进状态文件（安装成败的判据）",
+  check("update.ts: 命令由 installCommandFor 统一构造（含 flatpak --user，不在主进程里手拼）",
+    has(up, "installCommandFor(kind, tool.tool, path, { root, user })")
+    && has(up, "kind === \"flatpak\" ? await flatpakUserLevel() : false")
+    && has(up, "isUserFlatpakInfo(info"));
+  check("update.ts: kdialog 优先、zenity 兜底确认安装",
+    has(up, "LINUX_CONFIRM_TOOLS") && has(up, '"--yesno"') && has(up, '"--question"')
+    && has(up, "async function confirmLinuxInstall"));
+  check("update.ts: 确认框点取消返回 canceled（不启动安装）",
+    has(up, "canceled: true") && has(up, "if (!confirm.ok)"));
+  check("update.ts: 不再起终端（直接后台执行安装脚本）",
+    !has(up, "TERMINALS") && !has(up, "gnome-terminal") && has(up, 'spawn("/bin/sh", [script]'));
+  check("update.ts: 安装脚本把退出码写进状态文件（安装成败的判据）",
     has(up, "${shellQuote(stateFile)}") && has(up, '"$rc" >'));
-  check("update.ts: 前台终端先退出 = 用户关窗放弃（waits 标记只在 --wait 类终端启用）",
-    has(up, "opts.waits && exited") && has(up, '["--wait", "--"]'));
   check("update.ts: 安装结果推 quaver:update-install-done（含 ok/completed/removed）",
     has(up, '"quaver:update-install-done"') && has(up, "removed: ok"));
   check("preload: 暴露 onInstallDone 事件", has(noComments(readSrc("electron/preload.cts")), '"quaver:update-install-done"'));
   check("update.ts: pacman 发行版识别（Arch 系 ID/ID_LIKE → pkg=pacman）",
     has(up, 'return "pacman"') && has(up, "PACMAN_LIKE"));
-  check("update.ts: 安装包路径与后缀都要过校验（终端里执行的命令别松）",
+  check("update.ts: 安装包路径与后缀都要过校验（后台执行的命令别松）",
     has(up, "!isAbsolute(path) || !path.endsWith(suffix)"));
 }
 

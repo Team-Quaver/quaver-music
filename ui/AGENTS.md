@@ -10,6 +10,30 @@ pnpm run dev -- --port 5173 --strictPort --host 127.0.0.1
 `curl -s http://127.0.0.1:5173/api/login/status` 验证中继（需 sidecar :3200 在跑，
 否则返回 502 JSON 也算中继活着）。
 
+要连 Electron 一起调 UI，用 `pnpm app:dev`：主进程（`QUAVER_DEV_SERVER=1`）就地起 Vite
+dev server、窗口直接加载它，渲染层改动走 HMR；`pnpm app` 仍是「tsc + build + electron」的
+产物路径。默认 dev server 端口 5173（`QUAVER_DEV_PORT` 可改，占用时直接失败）。
+`electron/**`、`scripts/**` 这类主进程代码改动仍需重启 `pnpm app:dev`。
+
+## 子模块（vendor/*）· 必须跟随上游最新主线
+
+`vendor/Sparkle`、`vendor/Typhoeus-go`、`vendor/Liino` 三个子模块**只认各自上游 `main` 的最新提交**：
+开工前先同步到远端主线，之后的改动、构建、验证都基于最新主线。不许把工作树留在旧指针上，
+也不许为了「父仓干净」去 `git add` 一个过期指针。
+
+```sh
+git submodule sync --recursive
+git submodule update --remote --merge vendor/Sparkle vendor/Typhoeus-go vendor/Liino
+git submodule status        # 三行都应指向 latest main；行首没有 + / - / U 前缀
+```
+
+- 三个子模块都是 `shallow = true`：落后较多、浅历史接不上 fast-forward 时，先
+  `git -C vendor/<name> fetch --unshallow origin main`（或 `--deepen=<N>`）再重跑上面的 update。
+  不要在子模块里造 merge commit 或 rebase 别人在用的历史 —— 主线只做快进。
+- 子模块指针的更新**单独提交**，沿用现有提交风格：`Chore: 更新 <name> 子模块（<上游要点>）`，
+  别混进功能提交。提功能/修 bug 前先看一遍 `git submodule status`，确保三个子模块都在最新 `main`。
+- 子模块内属于上游的改动不留本地：要改就提上游 PR，别把 vendored 改动堆进父仓的指针里。
+
 ## TypeScript 与 Node 24.22.1（全仓无构建步骤）
 
 `ui/` 下**没有裸 JS 源码**：`electron/**`、`scripts/**` 全是 `.ts`，`src/**` 本来就是。运行方式
@@ -1108,14 +1132,15 @@ Exec 写死「当前 electron + 仓库 ui/」，落进 `applications/` 就是启
 链路拆三块：纯逻辑 `src/lib/update-core.ts`（版本判定 / 挑包 / 更新日志渲染 / 包管理器命令构造，
 `scripts/verify-update.ts` 直接跑它）、编排 `src/lib/updater.ts`、执行端 `electron/update.ts`。
 **只有 AppImage 是原子更新**（同目录临时文件 → `rename` 原位替换，文件名不变，桌面项照旧有效，
-重启把 `execPath` 指到 `$APPIMAGE` 本体）。其余 Linux 形态一律「下载 → 终端里跑包管理器」：
+重启把 `execPath` 指到 `$APPIMAGE` 本体）。其余 Linux 形态一律「下载 → 弹框确认 → 后台跑包管理器 →
+成功删包 → Electron 内确认重启」：下载完成后优先用 `kdialog`、其次 `zenity` 弹确认框，用户确认后才执行：
 
 | 形态 | 命令（路径为绝对路径，单引号转义） |
 | --- | --- |
-| deb 系 | `pkexec apt install <包>`（备选 `pkexec oma install <包>`） |
-| RPM 系 | `pkexec zypper install <包>`（备选 `pkexec dnf install <包>`） |
-| pacman | `pkexec pacman -U <包>`（已是 root 时去掉 `pkexec`） |
-| Flatpak | `flatpak install <包>`（polkit 由 flatpak 自己弹，**不要**再包 pkexec） |
+| deb 系 | `pkexec apt install <包> -y`（备选 `pkexec oma install <包> -y`） |
+| RPM 系 | `pkexec zypper in <包> -y`（备选 `pkexec dnf in <包> -y`） |
+| pacman | `pkexec pacman -U --noconfirm <包>`（已是 root 时去掉 `pkexec`） |
+| Flatpak | `flatpak install --or-update -y --noninteractive [--user] <包>`（用户级安装据 `/.flatpak-info` 的 `app-path` 判出后带 `--user`；polkit 由 flatpak 自己弹，**不要**再包 pkexec） |
 
 - **Windows 首装可自选目录**：打包配置是 assisted NSIS（`packages/windows/x86-arm.yml` 的
   `oneClick: false` + `allowToChangeInstallationDirectory: true`）。应用内更新仍走 `/S` 静默安装；
@@ -1126,15 +1151,16 @@ Exec 写死「当前 electron + 仓库 ui/」，落进 `applications/` 就是启
   os-release，沙箱里的那份是 runtime 的），否则按 `/etc/os-release` 的 ID/ID_LIKE 过
   Arch 系 → deb 系 → RPM 系。渲染层把这个值当 `pickAsset` 的 `prefer`，缺档宁可返回 null
   走「打开发布页」，也不回退 AppImage（跑在 deb 安装里的进程换不了 AppImage 本体）。
-- 命令只由 `update-core.installCommandFor()` 构造，主进程不许手拼；安装工具按 `LINUX_PKG_TOOLS`
-  探 PATH，工具与终端都缺席时把命令原样交给弹窗，让用户自己开终端执行。
-- 终端脚本（`buildInstallScript`）负责：跑命令 → 成功即 `rm -f` 安装包 → 写退出码到状态文件 →
-  失败时 `read` 停住（报错别一闪而过）。**删包必须留在脚本里**：用户装完就退出应用时主进程的
-  watcher 已经没了，只有终端里这条 shell 还活着。
+- 命令只由 `update-core.installCommandFor()` / `installArgvFor()` 构造，主进程不许手拼；安装工具按
+  `LINUX_PKG_TOOLS` 探 PATH，确认框按 `LINUX_CONFIRM_TOOLS`（kdialog 优先、zenity 兜底）探 PATH；
+  缺少确认框或安装工具时把命令原样交给弹窗，让用户自己开终端执行。
+- 不再起终端。确认通过后主进程把一次性脚本（`buildInstallScript`）交给 `/bin/sh` 后台执行：跑命令 →
+  成功即 `rm -f` 安装包 → 写退出码到状态文件。**删包必须留在脚本里**：用户装完就退出应用时主进程的
+  watcher 已经没了，只有这条 shell 还活着（主进程成功后再 `rmQuiet` 一次，幂等双保险）。
 - 主进程 `watchInstall` 盯状态文件，推 `quaver:update-install-done`（ok / completed / removed）。
-  前台型终端（`--wait`/`--nofork` 一类）的 child 退出才等于「用户关窗放弃」；客户端/服务器型
-  （gnome-terminal 等）开窗就返回，只认状态文件，别把 child exit 当失败。
-  「下载」目录）。弹窗关掉后结果仍在 `updater.ts` 里以 toast 兜底，不静默吞掉。
+  弹窗关掉后结果仍在 `updater.ts` 里以 toast 兜底，不静默吞掉。
+- 安装成功后在 Electron 弹窗内确认「立即重启」；`relaunch` 走 `app.relaunch()` + `app.quit()` 优雅退出
+  （不要用 `app.exit(0)` 跳过 `before-quit` / `will-quit` 的 sidecar、音频、托盘、热键清理）。
 
 ## 打包与首屏（Rolldown · 动态加载 · 内存）
 

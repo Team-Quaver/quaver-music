@@ -36,7 +36,7 @@ pnpm run preview    # 预览构建产物（同样挂 /api 中继）
         ├── PlayerBar.ts    # 底部播放条（进度线/控制/收藏/队列；封面点击展开 np）
         ├── NowPlaying.ts   # 正在播放全屏覆盖层（模糊封面背景+滚动歌词+大封面）
         ├── QueuePanel.ts   # 播放队列面板（停靠/浮窗双形态；形态与开合解耦，见 verify-queue-panel-anim）
-        ├── SongMenu.ts     # 歌曲行右键菜单（插队播放/加入歌单/从歌单删除/跳转至/更多操作）
+        ├── SongMenu.ts     # 歌曲行右键菜单（插队播放/加入歌单▸新建或已有/从歌单删除/跳转至/更多操作）
         ├── ListTools.ts    # 歌曲列表工具条（本地搜索 + 排序；歌单页/我喜欢共用）
         └── SearchBox.ts    # 顶带常驻搜索框（联想 + 搜索历史）
 ```
@@ -267,7 +267,7 @@ CI 两道断言：暂存后 `bins.ts --check build-res/audio`；AppImage 产出�
   (Half-acoustic Ver.) / Live On MTV…）挂在 `title` 上 —— 直接用 name，「半梦」与「半梦 (Studio Live)」
   在界面上长得一模一样。`subtitle` 是另一回事（「《小时代》电影主题曲」这类一句话说明），
   在行内作为 `.rt-sub` 次级文本追加。播放条/队列/正在播放页/MPRIS 同样走 songTitle。
-- **右键菜单（SongMenu）**：插队播放（= 排到下一首，见下）/ 加入歌单（我创建的歌单）/
+- **右键菜单（SongMenu）**：插队播放（= 排到下一首，见下）/ 加入歌单 ▸（加入到新歌单 · 我创建的歌单）/
   从歌单删除（仅自有歌单页）/ 跳转至（歌手·专辑·同名搜索）/ 更多操作（复制歌曲链接·复制歌曲名称）。
   面板是 body 下的 fixed 层
   （`.ctx-layer` z-index 80：盖住队列浮窗 70 与正在播放页 50，但让开窗口按钮簇 90），
@@ -292,6 +292,11 @@ CI 两道断言：暂存后 `bins.ts --check build-res/audio`；AppImage 产出�
   localStorage（`quaver.session.v1`，本地会话数据不是设置，与收藏同类），下次启动**挂流但不自动播**，
   按播放键从原处继续。两条硬约束：还原完成前不写盘（闸门 `sessionReady`，否则启动瞬间的空队列
   会覆盖存档）；用户先点了歌就放弃还原（用户意图优先）。
+- **自建歌单重命名**：侧栏「我创建的歌单」与歌单集合页右键菜单「重命名」
+  走浮窗输入新标题 → `lib/playlists.ts:renameSonglist` → Go sidecar `POST /songlist/rename`（只送 `{tid, name}`）。
+  后端按当前账号自建清单核对普通歌单（`dirId < 200`），用编辑页精确读法读回简介/封面/标签/可见性原样回送、
+  只替换 `dirNewName`，写后再读回确认名称已变且其他设置未变才返回 `verified:true`；写后失败不重试并标
+  `writeAttempted`/`verification:"unconfirmed"`。成功后刷新自建歌单缓存、广播集合页/侧栏，并同步已打开歌单页标题。
 - **歌单写入**（加入歌单 / 从歌单删除）走 Go sidecar `POST/DELETE /songlist/{dirid}/songs`
   （上游 `SonglistApi.add_songs` / `del_songs` 语义）—— **别拿「删除歌单」接口干这事**：那个删的是整个歌单
   （dirid 传错会删错单），移出一首歌只能是 del_songs。三条实测/文档约定：

@@ -72,6 +72,10 @@ const MENU_LABELS = ["插队播放", "加入歌单", "从歌单删除", "跳转�
 
 for (const label of MENU_LABELS) ok(`菜单项「${label}」存在`, has(src.menu, `label: "${label}"`));
 
+ok("菜单: 加入歌单子菜单含「加入到新歌单」（新建 + 加入一步完成）",
+  has(src.menu, 'label: "加入到新歌单"') && has(src.menu, "createSonglist(name)")
+  && has(src.menu, "showCreatePlaylistDialog") && has(src.menu, "addSongToSonglist(target, ctx.song)"));
+
 ok("菜单: 歌曲行统一挂载（搜索结果同一组件同一行渲染）",
   has(src.songs, "bindSongMenu(row,") && has(src.menu, "export function bindSongMenu"));
 
@@ -255,7 +259,8 @@ ok("Go sidecar: 写接口要求登录态（走 needLogin 的 call2）",
   re(src.app, /a\.call2\(\s*func\(\) \(bool, error\) \{\s*return a\.songlist\.AddSongs/));
 
 // 视图接线：歌单页提供 dirid/tid/removable，删除后计数 -1 且行淡出
-ok("views: 歌单页把 dirid/tid/removable 交给行", re(src.views, /playlist: \{\s*dirid: Number\(info\?\.dirid \?\? 0\),\s*tid: Number\(info\?\.id \?\? 0\)/) && has(src.views, "removable: own"));
+ok("views: 歌单页把 dirid/tid/removable 交给行", re(src.views, /const playlistCtx = \{\s*dirid: Number\(info\?\.dirid \?\? 0\),\s*tid: Number\(info\?\.id \?\? 0\),/)
+  && has(src.views, "removable: own") && has(src.views, "playlist: playlistCtx"));
 
 ok("views: 只有自有歌单才 removable", re(src.views, /Number\(info\?\.creator\?\.musicid\) === myId/));
 

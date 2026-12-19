@@ -340,15 +340,16 @@ export function decideUpdate(
 
 export type AssetKind = "appimage" | "exe" | "dmg" | "deb" | "rpm" | "flatpak" | "pacman";
 
-// ——— Linux 包管理器更新：下载完在终端里执行系统包管理器命令 ———
+// ——— Linux 包管理器更新：下载后由 kdialog / zenity 确认，再执行包管理器命令 ———
 // 口径（用户约定）：
-//   deb 系   pkexec apt/oma install <abs>
-//   RPM 系   pkexec zypper/dnf install <abs>
-//   pacman   pacman -U <abs>（pacman 本身不提权 → 非 root 时同样经 pkexec）
-//   Flatpak  flatpak install <abs>（flatpak 自己经 polkit 提权）
-// 命令构造放这里（纯逻辑）：主进程只负责探 PATH 找工具、开终端、看结果。
+//   deb 系   pkexec apt/oma install <abs> -y
+//   RPM 系   pkexec dnf/zypper in <abs> -y
+//   pacman   pkexec pacman -U --noconfirm <abs>（pacman 本身不提权 → 非 root 时同样经 pkexec）
+//   Flatpak  flatpak install --or-update -y --noninteractive [--user] <abs>（flatpak 自己经 polkit 提权；
+//            用户级安装必须带 --user）
+// 命令构造放这里（纯逻辑）：主进程只负责探 PATH 找工具 / 确认对话框、执行命令、看结果。
 
-/** 需要应用内「下载 → 终端安装」的 Linux 包型（AppImage 走原位替换，不在此列）。 */
+/** 需要应用内「下载 → 确认 → 包管理器安装」的 Linux 包型（AppImage 走原位替换，不在此列）。 */
 export type LinuxPkgKind = "deb" | "rpm" | "pacman" | "flatpak";
 
 /** 运行时收口：IPC 传上来的 kind 只认这四个字面量（其余一律拒掉）。 */
@@ -377,19 +378,74 @@ export function shellQuote(s: string): string {
   return `'${String(s).replace(/'/g, `'\\''`)}'`;
 }
 
+/** Linux 原生确认框工具：优先 kdialog，其次 zenity。 */
+export const LINUX_CONFIRM_TOOLS = ["kdialog", "zenity"] as const;
+
+export type LinuxConfirmTool = (typeof LINUX_CONFIRM_TOOLS)[number];
+
+/** 构造安装命令的参数数组（不经 shell，避免路径 / 参数被 shell 二次解释）。 */
+export function installArgvFor(
+  kind: LinuxPkgKind, tool: string, path: string, opts?: { root?: boolean; user?: boolean },
+): string[] {
+  if (kind === "flatpak") {
+    return [
+      tool, "install", "--or-update", "-y", "--noninteractive",
+      ...(opts?.user ? ["--user"] : []),
+      path,
+    ];
+  }
+
+  const argv = kind === "pacman"
+    ? [tool, "-U", "--noconfirm", path]
+    : kind === "rpm"
+      ? [tool, "in", path, "-y"]
+      : [tool, "install", path, "-y"];
+
+  return opts?.root ? argv : ["pkexec", ...argv];
+}
+
 /**
- * 构造终端里执行的完整安装命令。root = 当前进程已是 root（几乎不会发生，兜底别在 root 下再 pkexec）；
- * 路径调用方保证绝对 —— 终端工作目录不可控，相对路径会指错文件。
+ * 构造可展示 / 可交给 shell 的完整安装命令（参数与 installArgvFor 同源）。
+ * root = 当前进程已是 root（几乎不会发生，兜底别在 root 下再 pkexec）；
+ * user = Flatpak 用户级安装（带 --user，不走 pkexec）；路径调用方保证绝对。
  */
 export function installCommandFor(
-  kind: LinuxPkgKind, tool: string, path: string, opts?: { root?: boolean },
+  kind: LinuxPkgKind, tool: string, path: string, opts?: { root?: boolean; user?: boolean },
 ): string {
-  const q = shellQuote(path);
+  return installArgvFor(kind, tool, path, opts)
+    .map((arg, i) => (i === 0 ? arg : /^[a-z0-9-]+$/i.test(arg) ? arg : shellQuote(arg)))
+    .join(" ");
+}
 
-  if (kind === "flatpak") return `${tool} install ${q}`;
-  const base = kind === "pacman" ? `${tool} -U ${q}` : `${tool} install ${q}`;
+/** 判断 /.flatpak-info 描述的是不是用户级 Flatpak 安装（app-path / runtime-path 落在用户目录）。
+ *  env 只传需要的三项，便于单测；缺省按当前进程环境。 */
+export function isUserFlatpakInfo(
+  info: string,
+  env?: { home?: string; dataHome?: string; userDir?: string },
+): boolean {
+  const home = env?.home ?? "";
+  const dataHome = env?.dataHome || (home ? `${home}/.local/share` : "");
 
-  return opts?.root ? base : `pkexec ${base}`;
+  const roots = [
+    env?.userDir || "",
+    dataHome ? `${dataHome.replace(/\/+$/, "")}/flatpak` : "",
+    home ? `${home.replace(/\/+$/, "")}/.local/share/flatpak` : "",
+  ].filter(Boolean);
+
+  for (const line of String(info ?? "").split(/\r?\n/)) {
+    const m = /^(?:app-path|runtime-path)=(.+)$/.exec(line.trim());
+
+    if (!m) continue;
+
+    const p = m[1].trim();
+
+    if (roots.some((root) => p === root || p.startsWith(`${root}/`))) return true;
+
+    // 没有 home 信息时仍能从路径形态认出典型用户安装（不要误伤 /var/lib/flatpak 系统安装）
+    if (p.includes("/.local/share/flatpak/")) return true;
+  }
+
+  return false;
 }
 
 /** 各运行架构对应的产物名写法（CI：AppImage=x86_64/aarch64，NSIS=x64/arm64，dmg=arm64）。 */

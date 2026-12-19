@@ -1,7 +1,7 @@
 // Quaver — 应用自更新（渲染层编排）：检查 → 提醒（更新日志弹窗）→ 确认 → 下载 → 安装。
 //
 // 分工：纯逻辑（版本比较/安装包挑选/notes 渲染）在 update-core.ts；执行端（GitHub API 代理/
-// 流式下载/AppImage 原位替换/管理器联动）在主进程 electron/update.ts；本文件只串流程。
+// 流式下载/AppImage 原位替换/包管理器联动）在主进程 electron/update.ts；本文件只串流程。
 //
 // 渠道口径见 update-core.ts 头注（Stable / Beta / Nightly 三个渠道可互相更换）。两种意图分开：
 //   - 同渠道升级：目标必须比当前新（自动检查默认开，绝不静默安装 —— 先弹窗展示更新日志，
@@ -39,7 +39,7 @@ export const STORE_NAMES: Record<Exclude<StoreManaged, null>, string> = {
 export interface PlatformInfo {
   platform: string;
   arch: string;
-  /** $APPIMAGE 在位 = AppImage 运行态（应用内原位替换更新）；否则是发行版包安装（deb/rpm/flatpak 下载后交系统打开） */
+  /** $APPIMAGE 在位 = AppImage 运行态（应用内原位替换更新）；否则是发行版包安装（deb/rpm/flatpak 下载后确认安装） */
   appimage: string | null;
   /** Linux 原生包偏好（deb / rpm / pacman / flatpak，flatpak 沙箱认 /.flatpak-info）；非 Linux、认不出或商店托管时为 null */
   pkg: LinuxPkgKind | null;
@@ -194,7 +194,7 @@ export async function checkUpdate(channel: UpdateChannel = getUpdateChannel()): 
         release,
         // 商店托管（APM/玲珑）→ 不挑包：下载 deb/AppImage 换不了容器里的这份安装，弹窗走「等商店」提醒。
         // Linux 挑包口径按当前运行方式定：AppImage 运行 → AppImage（原位替换）；
-        // 发行版包 / Flatpak 安装 → 对应的 deb/rpm/flatpak（下载后交系统打开）。其余平台/认不出的发行版沿用默认。
+        // 发行版包 / Flatpak 安装 → 对应的 deb/rpm/flatpak（下载后经 kdialog/zenity 确认再安装）。其余平台/认不出的发行版沿用默认。
         picked: decision.available && !pf?.store
           ? pickAsset(platform, arch, release.assets, platform === "linux" && !pf?.appimage ? pf?.pkg ?? null : null)
           : null,
@@ -211,8 +211,8 @@ export async function checkUpdate(channel: UpdateChannel = getUpdateChannel()): 
 
 // ——— 下载 / 安装 ———
 
-/** Linux 包管理器安装的进度回报（主进程在终端里的命令结束后推）。
- *  completed=false = 没等到退出码（终端被关 / 超时）；removed=true = 安装包已被自动删除。 */
+/** Linux 包管理器安装的进度回报（主进程确认后执行安装命令，结束后推）。
+ *  completed=false = 没等到退出码（脚本中止 / 超时）；removed=true = 安装包已被自动删除。 */
 export interface InstallDone {
   id: string;
   ok: boolean;
@@ -266,7 +266,7 @@ export interface DownloadHandle {
 
 /**
  * 下载更新包。落盘位置三选一：AppImage 原位替换 → $APPIMAGE 同目录（rename 原子替换不可跨文件系统）；
- * deb/rpm/pacman/flatpak → 用户「下载」目录（下载完在终端里跑包管理器，装好自动删包）；
+ * deb/rpm/pacman/flatpak → 用户「下载」目录（下载完经 kdialog/zenity 确认后跑包管理器，装好自动删包）；
  * 其余（exe/dmg）→ 系统临时目录。resolve 的是落盘路径（不是「安装完成」）。
  * 主进程按 asset.sha256（GitHub digest）校验完整性；已有校验通过的本地包时不重复下载
  * （deduped=true；AppImage 本体已是目标构建时 alreadyReplaced=true，收尾直接进「重启」）。
@@ -312,7 +312,7 @@ export function downloadUpdate(
   };
 }
 
-/** 走「下载 → 终端包管理器」的包型（AppImage 原位替换、exe/dmg 各有各的路）。 */
+/** 走「下载 → 确认 → 包管理器」的包型（AppImage 原位替换、exe/dmg 各有各的路）。 */
 export function isPackageKind(k: AssetKind): k is "deb" | "rpm" | "pacman" | "flatpak" {
   return k === "deb" || k === "rpm" || k === "pacman" || k === "flatpak";
 }
@@ -320,14 +320,14 @@ export function isPackageKind(k: AssetKind): k is "deb" | "rpm" | "pacman" | "fl
 export type InstallStep =
   | { type: "appimage-replaced" }
   | { type: "installer-ready"; path: string }
-  /** deb/rpm/pacman/flatpak：终端里已在跑安装命令，结果经 onInstallDone 回来 */
+  /** deb/rpm/pacman/flatpak：已确认并在后台执行安装命令，结果经 onInstallDone 回来 */
   | { type: "package-installing"; path: string; command: string }
-  /** 起不了终端：把命令给用户手动执行 */
+  /** 起不了确认框 / 安装工具：把命令给用户手动执行 */
   | { type: "package-manual"; path: string; command: string }
   | { type: "installer-opened" };
 
 /** 下载完成后的收尾：AppImage 原位替换；exe 等用户点「退出并安装」；
- *  deb/rpm/pacman/flatpak 在用户终端里跑包管理器（装好自动删包）；dmg 交给系统挂载。 */
+ *  deb/rpm/pacman/flatpak 先弹 kdialog/zenity 确认再跑包管理器（装好自动删包）；dmg 交给系统挂载。 */
 export async function finalizeInstall(info: UpdateInfo, path: string, id = ""): Promise<InstallStep> {
   const picked = info.picked;
   const ipc = bridge();
@@ -348,14 +348,17 @@ export async function finalizeInstall(info: UpdateInfo, path: string, id = ""): 
 
   if (kind === "exe") return { type: "installer-ready", path };
 
-  // deb/rpm/pacman/flatpak：起用户终端里的包管理器。安装结果（成功即删包）经 onInstallDone 回来；
-  // 没有可用终端时退化成「手动执行这条命令」。
+  // deb/rpm/pacman/flatpak：主进程先弹 kdialog/zenity 确认，确认后才起包管理器。
+  // 用户取消 = 抛「已取消」由弹窗静默回到确认态；安装结果（成功即删包）经 onInstallDone 回来；
+  // 缺少确认框 / 工具时退化成「手动执行这条命令」。
   if (isPackageKind(kind)) {
     const r = await ipc.invoke({ op: "install-linux-package", kind, path, id });
 
     if (r?.ok) return { type: "package-installing", path, command: String(r.command ?? "") };
 
-    // 起不了终端要能被用户看到命令 —— 用带有 command 的失败态，交给弹窗展示（见 package-manual）
+    if (r?.canceled) throw new Error("已取消安装");
+
+    // 起不了确认框 / 安装工具时要能被用户看到命令 —— 交给弹窗展示（见 package-manual）
     if (r?.command) return { type: "package-manual", path, command: String(r.command) };
 
     throw new Error(r?.error ?? "无法启动安装");
@@ -380,11 +383,12 @@ export async function quitAndInstallWindows(path: string): Promise<void> {
   await ipc.invoke({ op: "quit" });
 }
 
+/** 重启：主进程 app.relaunch() 后走 app.quit() 优雅退出（清理 sidecar / 音频 / 托盘 / 热键）。 */
 export function relaunchApp(): void {
   void bridge()?.invoke?.({ op: "relaunch" });
 }
 
-/** 真退出（不重启）：包管理器装完包后由用户确认。主进程 app.quit() 走正常退出链路（托盘/会话清理）。 */
+/** 真退出（不重启）。主进程 app.quit() 走正常退出链路（托盘/会话清理）。 */
 export function quitApp(): void {
   void bridge()?.invoke?.({ op: "quit" });
 }

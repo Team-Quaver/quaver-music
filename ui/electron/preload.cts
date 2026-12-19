@@ -155,6 +155,11 @@ contextBridge.exposeInMainWorld("quaverWeiyunAuth", {
   open: (url: string) => ask<BridgeReply>("quaver:weiyun-auth-open", url),
 });
 
+// 评论验证页：只允许打开腾讯 QQ 域名的 HTTPS 地址。
+contextBridge.exposeInMainWorld("quaverCommentVerify", {
+  open: (url: string) => ask<BridgeReply>("quaver:comment-verify-open", url),
+});
+
 // 凭证存储状态（只读、不含凭证本体）：确认这次走的是系统密钥管理器还是 0600 明文。
 contextBridge.exposeInMainWorld("quaverSecurity", {
   info: () => ask<CredentialInfoReply>("quaver:credential-info"),
@@ -197,7 +202,7 @@ contextBridge.exposeInMainWorld("quaverUpdate", {
     ipcRenderer.on("quaver:update-progress", (_e: Electron.IpcRendererEvent, p: UpdateProgress) => {
       try { cb(p); } catch (err) { console.warn("update progress failed", err); }
     }),
-  // 包管理器安装结束（deb/rpm/pacman/flatpak 在终端里跑完）：渲染层据此问是否退出应用
+  // 包管理器安装结束（deb/rpm/pacman/flatpak 确认后跑完）：渲染层据此在 Electron 内确认是否重启
   onInstallDone: (cb: (p: UpdateInstallDone) => void) =>
     ipcRenderer.on("quaver:update-install-done", (_e: Electron.IpcRendererEvent, p: UpdateInstallDone) => {
       try { cb(p); } catch (err) { console.warn("update install-done failed", err); }

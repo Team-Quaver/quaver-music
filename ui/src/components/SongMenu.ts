@@ -1,7 +1,7 @@
 // Quaver — 歌曲行右键菜单（歌曲列表通用，搜索页同样生效）
 //
 // 菜单结构（自上而下）：
-//   插队播放 / 加入歌单 ▸ 我创建的歌单 / 从歌单删除 / 跳转至 ▸ 歌手·专辑·同名搜索 /
+//   插队播放 / 加入歌单 ▸ 加入到新歌单·我创建的歌单 / 从歌单删除 / 跳转至 ▸ 歌手·专辑·同名搜索 /
 //   更多操作 ▸ 复制歌曲链接·复制歌曲名称
 //
 // 设计约束：
@@ -19,8 +19,8 @@ import {
 // 本地曲元信息对话框只在点那一项时才需要（LocalImportDialog）：右键菜单常驻首屏闭包，
 // 这份代码留到 run 里现拉 —— 菜单开合不受影响，少一块常驻字节。
 import {
-  addSongToSonglist, isMySonglistsLoaded, loadMySonglists, mySonglists, removeSongFromSonglist,
-  type MyPlaylist,
+  addSongToSonglist, createSonglist, deleteSonglist, isMySonglistsLoaded, loadMySonglists, mySonglists,
+  removeSongFromSonglist, type MyPlaylist,
 } from "../lib/playlists";
 import { sparkleMenuItems } from "../sparkle/registry";
 import { queueSourceLabel } from "../lib/queue-source";
@@ -359,9 +359,61 @@ function albumItems(song: any): MenuItem[] {
 
 function playlistItems(ctx: SongMenuContext): Promise<MenuItem[]> | MenuItem[] {
   const build = (list: MyPlaylist[]): MenuItem[] => {
-    if (!list.length) return [{ label: "还没有自建歌单", disabled: true }];
+    const items: MenuItem[] = [{
+      label: "加入到新歌单",
+      note: "新建并加入",
+      run: async () => {
+        // 浮窗模块按需加载：菜单常驻首屏闭包，别为一项把对话框与它的样式一起拖进来
+        const { showCreatePlaylistDialog } = await import("./CreatePlaylistDialog");
+        const name = await showCreatePlaylistDialog();
 
-    return list.map((p) => ({
+        if (!name) return; // 取消建单 = 放弃这次加入
+
+        // 缺 song_id 时根本写不进歌单，别先去服务端白建一张空歌单
+        if (!ctx.song?.id) {
+          toast("这首歌缺少 song_id，无法加入歌单", "err");
+
+          return;
+        }
+
+        const created = await createSonglist(name);
+
+        // 用回源后的列表条目（上游可能改名/补 picurl）；没命中再退回创建响应
+        const target = mySonglists().find((p) => p.dirid === created.dirid)
+          ?? { id: created.id, dirid: created.dirid, title: created.name };
+
+        try {
+          await addSongToSonglist(target, ctx.song);
+        } catch (e) {
+          const raw = e instanceof Error ? e.message : String(e);
+          // 新建与加入不是服务端原子事务：加入失败要把刚建的空歌单删掉，
+          // 否则账号里会白白留下一张空歌单。新歌单刚由当前账号创建，
+          // 80092 的「歌单不属于当前账号」分支不成立，只报歌曲侧被拒。
+          const reason = raw.includes("80092") ? "歌曲状态不允许写入（80092）" : raw;
+          const title = created.name || target.title;
+
+          try {
+            await deleteSonglist({ dirid: created.dirid, title });
+            toast(`加入新歌单失败：${reason}（已撤销新建的空歌单）`, "err");
+          } catch (delErr) {
+            const delReason = delErr instanceof Error ? delErr.message : String(delErr);
+            toast(`加入新歌单失败：${reason}；新建的空歌单「${title}」未能自动删除：${delReason}`, "err");
+          }
+
+          return;
+        }
+
+        toast(`已加入新歌单「${target.title}」`);
+      },
+    }];
+
+    if (!list.length) {
+      items.push({ label: "还没有自建歌单", disabled: true });
+
+      return items;
+    }
+
+    items.push(...list.map((p) => ({
       label: p.title,
       note: p.songnum ? `${p.songnum} 首` : "",
       thumb: upPic(p.picurl),
@@ -369,7 +421,9 @@ function playlistItems(ctx: SongMenuContext): Promise<MenuItem[]> | MenuItem[] {
         await addSongToSonglist(p, ctx.song);
         toast(`已加入「${p.title}」`);
       },
-    }));
+    })));
+
+    return items;
   };
 
   if (isMySonglistsLoaded()) return build(mySonglists());
@@ -396,6 +450,19 @@ function buildItems(ctx: SongMenuContext): MenuItem[] {
 
   // 加入歌单是 QQ 在线歌单概念：本地/微云直链曲目没有这条通路
   if (!local && !direct) items.push({ label: "加入歌单", sub: () => playlistItems(ctx) });
+
+  // 歌曲评论：在线 QQ 曲目才有 globalComment 域的对象；本地/微云无数字 song_id，不展示。
+  // 弹窗按需动态 import（评论 UI + 样式不进菜单块 / 首屏闭包）。
+  if (!local && !direct) {
+    items.push({
+      label: "歌曲评论",
+      note: "热评 / 点赞 / 回复",
+      run: async () => {
+        const { showCommentsDialog } = await import("./CommentsDialog");
+        await showCommentsDialog(song, location.hash);
+      },
+    });
+  }
 
   if (ctx.playlist?.removable) {
     items.push({
@@ -700,6 +767,18 @@ export function openPlayerCoverMenu(x: number, y: number, song: any, anchor?: HT
     disabled: !source,
     run: () => { if (source) jump(source); },
   });
+
+  // 歌曲评论：走带控制 / 正在播放页封面右键同源。播放来源取当前曲的队列来源。
+  if (!local && !direct) {
+    items.push({
+      label: "歌曲评论",
+      note: "热评 / 点赞 / 回复",
+      run: async () => {
+        const { showCommentsDialog } = await import("./CommentsDialog");
+        await showCommentsDialog(song, source);
+      },
+    });
+  }
 
   items.push({
     label: "复制",

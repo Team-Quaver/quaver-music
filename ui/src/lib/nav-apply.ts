@@ -219,7 +219,16 @@ export function applyNavLayout() {
 
   if (!root) return;
 
-  root.querySelectorAll<HTMLElement>("a[data-nav-id]").forEach((a) => a.remove());
+  const existing = new Map<string, HTMLAnchorElement>();
+
+  root.querySelectorAll<HTMLAnchorElement>("a[data-nav-id]").forEach((a) => {
+    const id = a.dataset.navId;
+
+    // 复用已有锚点而不是整批移除重建：shell 在导航锚点上挂了交互监听（猜你喜欢、
+    // 每日 30 首 / 我喜欢 / 历史播放的双击/右键），重建节点会把它们全丢光。
+    if (id) existing.set(id, a);
+    else a.remove();
+  });
 
   const hidden = new Set(getNavHidden());
   const order = getNavOrder();
@@ -231,8 +240,16 @@ export function applyNavLayout() {
 
     if (!item) continue;
 
-    root.insertBefore(makeNavAnchor(item, hidden.has(id)), before);
+    // 只对缺失项建新锚点；已有项原地 insertBefore 重排，节点身份与监听保持不变。
+    const a = existing.get(id) ?? makeNavAnchor(item, hidden.has(id));
+
+    existing.delete(id);
+    a.hidden = hidden.has(id);
+    root.insertBefore(a, before);
   }
+
+  // 已不在当前清单里的遗留项（旧 DOM / 清单删项）才真正移除。
+  existing.forEach((a) => a.remove());
 
   syncNavMore(order.filter((id) => hidden.has(id)));
   syncNavMoreActive();

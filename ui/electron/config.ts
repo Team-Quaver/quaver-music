@@ -40,7 +40,7 @@ export const DEVICE_NAME = "device.json";
 const DEFAULT_EQUALIZER = JSON.stringify(defaultEqState());
 
 /** 侧栏内置导航项的合法 id（渲染层同一份清单在 src/lib/nav-items.ts，改一处要同步另一处）。 */
-const NAV_IDS = ["home", "guess", "daily", "liked", "playlists", "all", "local", "cloud"];
+const NAV_IDS = ["home", "guess", "daily", "liked", "history", "playlists", "all", "local", "cloud"];
 const NAV_DEFAULT_ORDER = NAV_IDS.join(",");
 
 /** 逗号分隔的导航 id 列表：允许空（NavHidden）/ 非空（NavOrder），id 合法且不重复。 */
@@ -560,8 +560,8 @@ export const SCHEMA: SectionSpec[] = [
         def: NAV_DEFAULT_ORDER,
         doc: [
           "侧栏主菜单的显示顺序（逗号分隔的内置导航 id，见 src/lib/nav-items.ts）：",
-          "home=首页｜guess=猜你喜欢｜daily=每日 30 首｜liked=我喜欢｜playlists=歌单｜all=所有歌曲｜local=本地音乐｜cloud=微云网盘。",
-          "设置 → 外观 → 菜单栏支持拖拽排序；缺项/坏项由渲染层按默认顺序补到末尾，写盘时总是完整的 8 项。",
+          "home=首页｜guess=猜你喜欢｜daily=每日 30 首｜liked=我喜欢｜history=历史播放｜playlists=歌单｜all=所有歌曲｜local=本地音乐｜cloud=微云网盘。",
+          "设置 → 外观 → 菜单栏支持拖拽排序；缺项/坏项由渲染层按默认顺序补到末尾，写盘时总是完整的 9 项。",
         ],
         valid: (v: string) => isNavIdList(v, false),
       },

@@ -1,0 +1,8 @@
+/* Quaver — 历史播放页（随 /history 视图懒加载）
+   只补本页特有的紧凑「清空历史」按钮与图标尺寸。 */
+
+.sticky-bar .sticky-clear {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 12px; font-size: 12.5px; white-space: nowrap;
+}
+.sticky-bar .sticky-clear svg { width: 13px; height: 13px; }

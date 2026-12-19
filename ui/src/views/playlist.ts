@@ -49,18 +49,22 @@ export default async function playlistView(root: HTMLElement, q: URLSearchParams
   let songCount = Number(info?.songnum ?? all.length) || all.length;
   await favsReady.catch(() => {});
 
+  const favTitle = info?.title ?? name;
+
+  const favMeta = {
+    id,
+    title: favTitle,
+    picurl: logo,
+    songnum: info?.songnum,
+    creatorMusicid: info?.creator?.musicid,
+  };
+
   const head = mountHead(root, {
     artHtml: logo ? `<img src="${logo}" alt=""/>` : "",
-    name: info?.title ?? name,
+    name: favTitle,
     meta: [creator, `${songCount} 首`].filter(Boolean).join(" · "),
     desc: info?.desc || "",
-    actions: await favSonglistButton({
-      id,
-      title: info?.title ?? name,
-      picurl: logo,
-      songnum: info?.songnum,
-      creatorMusicid: info?.creator?.musicid,
-    }, cleanups).catch(() => null),
+    actions: await favSonglistButton(favMeta, cleanups).catch(() => null),
   });
 
   // 吸顶单行条：小封面 + 标题在左，工具条（搜索/排序）由下方挪进条内右侧 —— 下翻时整体固定
@@ -107,6 +111,14 @@ export default async function playlistView(root: HTMLElement, q: URLSearchParams
   const metaEl = head.querySelector<HTMLElement>(".pl-meta");
   const myId = await getMyMusicid().catch(() => null);
   own = !!myId && Number(info?.creator?.musicid) === myId && Number(info?.dirid) > 0;
+
+  // 行右键菜单共用的当前歌单上下文：改名时原地更新 title，已挂好的行菜单也读到新名
+  const playlistCtx = {
+    dirid: Number(info?.dirid ?? 0),
+    tid: Number(info?.id ?? 0),
+    title: info?.title ?? name,
+    removable: own,
+  };
 
   // —— 拖拽重排（仅自有歌单；机制见 lib/songlist-reorder.ts）——
   // 提交 = 整单新顺序写上游（SeqSonglist）；成功乐观改序 + 庇护回源，失败按旧序整表回滚。
@@ -168,13 +180,29 @@ export default async function playlistView(root: HTMLElement, q: URLSearchParams
     tools.refreshCount();
   };
 
-  // 写后增量回源/别处增删（songlist-detail 侧）落定 → 打开中的本页即时跟进。
+  // 写后增量回源/别处增删/改名（songlist-detail 侧）落定 → 打开中的本页即时跟进。
   // 延一拍再动手：行内删除的淡出在同任务里先落地，多数变更到这里已自洽。
   // 仍不一致时：纯移除逐行淡出补齐，其余整表重画；有行在淡出则先跳过。
   const offFollow = onSonglistChange(id, () => {
     const cur = getCachedSonglist(id);
 
-    if (!cur || sameMids(painted, cur.songs)) return;
+    if (!cur) return;
+    // 标题改名（侧栏/集合页右键重命名）不改变歌单成员：只换标题与吸顶条，不重画列表。
+    const nextTitle = String(cur.info?.title ?? "");
+
+    if (nextTitle && nextTitle !== String(info?.title ?? name)) {
+      info = cur.info;
+      favMeta.title = nextTitle;
+      playlistCtx.title = nextTitle;
+      const nameEl = head.querySelector<HTMLElement>(".pl-name");
+
+      if (nameEl) nameEl.textContent = nextTitle;
+      const stickyName = sticky.bar.querySelector<HTMLElement>(".sticky-bar__name");
+
+      if (stickyName) stickyName.textContent = nextTitle;
+    }
+
+    if (sameMids(painted, cur.songs)) return;
 
     if (songlistReorderActive(rows)) return; // 拖拽中不整表重画（被拖行会连节点被换掉）；松手提交后自然对上
 
@@ -198,12 +226,7 @@ export default async function playlistView(root: HTMLElement, q: URLSearchParams
       showAlbum: true,
       // 双击播的是**当前看到的那一列**（排过序/筛过），不是服务端原序 —— 与眼睛一致
       onPlay: (_s, i, all2) => player.playList(all2, i),
-      playlist: {
-        dirid: Number(info?.dirid ?? 0),
-        tid: Number(info?.id ?? 0),
-        title: info?.title ?? name,
-        removable: own,
-      },
+      playlist: playlistCtx,
       onRemoved: (song) => {
         // 从原序里也去掉，否则下次重排/筛选会把它放回来（行的淡出由 songs.ts 负责，这里不重画）
         const at = all.indexOf(song);

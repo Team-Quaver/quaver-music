@@ -12,6 +12,7 @@ import { syncMusicCacheSeed } from "./lib/music-cache";
 import { getSidebarCollapsed, setSidebarCollapsed, getSidebarWidth, setSidebarWidth } from "./lib/prefs";
 import { cfg } from "./lib/config";
 import { NAV_ITEMS, NAV_DEFAULT_ORDER } from "./lib/nav-items";
+import { getHistorySongs } from "./lib/history.ts";
 import { bindHResizer } from "./lib/resizer";
 import { sparkleSonglistGroups } from "./sparkle/registry";
 import { initSparkleMenuBar } from "./sparkle/menubar";
@@ -47,6 +48,9 @@ const icons = {
   // 侧栏缩回/展开：双 chevron。展开态指左（=往左收），缩态由 CSS 翻 180° 指右（=放出来）。
   collapse:
     '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M13.5 6.5 8 12l5.5 5.5M18.5 6.5 13 12l5.5 5.5"/></svg>',
+  // 新建歌单「＋」：侧栏歌单区底部快捷入口（24 网格 / currentColor / fill:none，与其它图标同口径）。
+  plus:
+    '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   userPh:
     '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19c1.5-3 4-4.5 7-4.5s5.5 1.5 7 4.5"/></svg>',
 } satisfies Record<string, string>;
@@ -204,7 +208,7 @@ export function bootShell() {
         <!-- macOS CSD 的拖拽把手带：红绿灯占着侧栏左上角，那条让位带本身用来拖动窗口
              （其余平台 display:none，拖拽仍由 .win-dragtop / .top-drag 承担） -->
         <div class="side-dragtop" aria-hidden="true"></div>
-        <a class="user" id="user-header" href="#/login" title="点击登录">
+        <a class="user" id="user-header" href="#/login" data-tooltip="点击登录" aria-label="点击登录">
           <span class="avatar" id="avatar">${icons.userPh}</span>
           <span class="user-meta">
             <span class="nick" id="nick">未登录</span>
@@ -233,6 +237,22 @@ export function bootShell() {
   document.body.prepend(frame);
   state.content = frame.querySelector<HTMLElement>(".content")!;
   state.route = frame.querySelector<HTMLElement>("#route")!;
+  // 登录后点击头像：不跳独立页面，按需拉起头像旁的个人信息浮窗（再点收起）。
+  // 未登录时保持原生链接行为 → #/login（登录界面不变）。
+  const userHeader = frame.querySelector<HTMLAnchorElement>("#user-header")!;
+  let userPopoverPending = false;
+  userHeader.addEventListener("click", (e) => {
+    if (!sidebarLoggedIn) return;
+    e.preventDefault();
+
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+
+    if (userPopoverPending) return;
+    userPopoverPending = true;
+    void import("./views/user")
+      .then((m) => m.toggleUserPopover(userHeader))
+      .finally(() => { userPopoverPending = false; });
+  });
   bootNavLayout(); // 侧栏主菜单按用户布局（顺序 / 显隐）注入，必须在首轮 renderRoute 之前
   // 插件注册的菜单栏选项/动作（Sparkle registerMenuBarItem）：侧栏 DOM 就位后开始订阅，
   // 之后插件 enable 注册即补挂；设置页的「菜单栏调整区」按同一份注册表列项。
@@ -383,10 +403,10 @@ export function bootShell() {
   applyMaxState(!!csd?.isMaximized?.());
   csd?.onMaximized?.(applyMaxState);
 
-  // —— 每日 30 首 / 我喜欢：与侧栏歌单条目同一套交互 —— 双击立即播放，右键菜单含插队播放。
-  //    两者是系统虚拟歌单（没有固定 disstid 可翻页拉详情），取歌各走专用接口：
+  // —— 每日 30 首 / 我喜欢 / 历史播放：与侧栏歌单条目同一套交互 —— 双击立即播放，右键菜单含插队播放。
+  //    三者是系统虚拟歌单（没有固定 disstid 可翻页拉详情），取歌各走专用接口：
   //    每日走 /recommend/daily（30 首一把拿全）；我喜欢走 player 的预载缓存（loadLoved
-  //    自带 TTL 对账，多数时候直接命中，不打网络）。 ——
+  //    自带 TTL 对账，多数时候直接命中，不打网络）；历史播放直接读本地记录。 ——
   const VIRTUAL_LISTS = {
     "/daily": {
       id: "daily",
@@ -398,9 +418,14 @@ export function bootShell() {
       title: "我喜欢",
       fetch: async () => ((await player.loadLoved()) ? (player.likedCache ?? []) : []),
     },
+    "/history": {
+      id: "history",
+      title: "历史播放",
+      fetch: async () => getHistorySongs(),
+    },
   };
 
-  /** 导航项对应的系统虚拟歌单（只有 /daily 与 /liked 有）。 */
+  /** 导航项对应的系统虚拟歌单（每日 30 首 / 我喜欢 / 历史播放）。 */
   const virtualListOf = (route: string) => Object.entries(VIRTUAL_LISTS).find(([key]) => key === route)?.[1] ?? null;
 
   for (const a of frame.querySelectorAll<HTMLAnchorElement>(".nav a")) {
@@ -473,6 +498,7 @@ function menuTargetOf(x: PlaylistMenuTarget | FavPlaylist): PlaylistMenuTarget {
 let sidebarCreated: SidebarPlaylist[] = [];
 let sidebarFavsReady = false;
 let sidebarPainted = false; // 首次 renderSidebarPlaylists 后才允许插件触发重画（登录前保持占位）
+let sidebarLoggedIn = false;
 
 const esc = (s: string | number | null | undefined) =>
   String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
@@ -511,36 +537,94 @@ function renderSidebarPlaylists(box: HTMLElement) {
   const sparkGroups = sparkleSonglistGroups().map((g) => ({ label: g.label, items: g.items() }));
   box.innerHTML = "";
 
-  if (!sidebarCreated.length && !favs?.length && !sparkGroups.some((g) => g.items.length)) {
-    box.innerHTML = `<div class="pl-empty">暂无歌单</div>`;
+  // 「＋ 新建歌单」动作：放进「我创建的歌单」分组标题行右侧、计数旁（展开态）。
+  // 每次重画都随 head 重建、监听器不跨重画残留；点击走与集合页同一浮窗流程，创建成功后
+  // 数据层 emit，由 bootSidebar 挂的 onMySonglistsChange 订阅回源并重画本侧栏。
+  const addBtn = document.createElement("button");
+  addBtn.type = "button";
+  addBtn.className = "pl-add";
+  addBtn.title = "新建歌单";
+  addBtn.setAttribute("aria-label", "新建歌单");
+  addBtn.innerHTML = icons.plus;
+  addBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    // createPlaylistFlow 内部已处理浮窗/创建/toast；成功后 emit 订阅负责刷新，这里不手动重拉。
+    void playlistMenu().then((m) => m.createPlaylistFlow());
+  });
 
-    return;
-  }
+  // 通用分组：label 在左，右侧动作 + 计数。always=true 时空列表也保留标题行（自建组删光后
+  // 分割线下方仍要有「我创建的歌单」标题、计数 0 与「＋」入口）；action 仅自建组传。
+  const group = (
+    label: string,
+    list: (PlaylistMenuTarget | FavPlaylist)[],
+    sub: (x: Partial<FavPlaylist>) => string,
+    menu?: PlaylistMenuOptions,
+    opts?: { always?: boolean; action?: HTMLElement; emptyHint?: string },
+  ) => {
+    if (!list.length && !opts?.always) return;
 
-  const group = (label: string, list: (PlaylistMenuTarget | FavPlaylist)[], sub: (x: Partial<FavPlaylist>) => string, menu?: PlaylistMenuOptions) => {
-    if (!list.length) return;
     const head = document.createElement("div");
     head.className = "pl-group";
-    head.innerHTML = `<span>${label}</span><span class="pl-cnt">${list.length}</span>`;
+    const labelEl = document.createElement("span");
+    labelEl.textContent = label; // label 均为内置中文字面量（created/fav），无注入面
+    head.append(labelEl);
+
+    const right = document.createElement("span");
+    right.className = "pl-group-right";
+
+    if (opts?.action) {
+      right.append(opts.action);
+    }
+
+    const cnt = document.createElement("span");
+    cnt.className = "pl-cnt";
+    cnt.textContent = String(list.length);
+    right.append(cnt);
+    head.append(right);
     box.append(head);
+
+    if (!list.length) {
+      if (opts?.emptyHint) {
+        const empty = document.createElement("div");
+        empty.className = "pl-empty pl-group-empty";
+        empty.textContent = opts.emptyHint;
+        box.append(empty);
+      }
+
+      return;
+    }
 
     for (const x of list) box.append(plItem(x, sub(x), menu));
   };
 
-  // 自建歌单删除成功后从侧栏数据里摘掉并重画（playlists 数据层缓存由 deleteSonglist 自理）；
-  // 正开着被删歌单的详情页则立刻重渲染回上游真实状态，不留「还在」的缓存假象
+  // 自建歌单删除成功后由数据层 emit 经 bootSidebar 的 onMySonglistsChange 订阅统一重画侧栏
+  // （这里不再手动摘 sidebarCreated 或重画，否则与订阅叠成双重重画）；onDeleted 只补
+  // 「正开着被删歌单的详情页时立刻重渲染回上游真实状态」这一件事。
+  // always：自建组标题行常驻分割线下方，即使删光也保留计数与「＋」新建入口。
   group("我创建的歌单", sidebarCreated, () => "", {
     kind: "created",
     onDeleted: (x) => {
-      const at = sidebarCreated.indexOf(x);
-
-      if (at >= 0) sidebarCreated.splice(at, 1);
-      renderSidebarPlaylists(box);
       const { path, query } = currentRoute();
 
       if (path === "/playlist" && String(query.get("id") ?? "") === String(x.id)) void renderRoute();
     },
-  });
+    onRenamed: (x, title) => {
+      const hit = sidebarCreated.find((p) => String(p.id) === String(x.id)
+        || (Number(x.dirid) > 0 && Number(p.dirid) === Number(x.dirid)));
+
+      if (hit) hit.title = title;
+      const { path, query } = currentRoute();
+
+      if (path === "/playlist" && String(query.get("id") ?? "") === String(x.id)) {
+        // 地址里的 name 只是展示参数；同步换掉，侧栏高亮按完整 hash 对齐。
+        try {
+          history.replaceState(null, "", `#/playlist?id=${encodeURIComponent(String(x.id))}&name=${encodeURIComponent(title)}`);
+        } catch { /* 受限环境：只更新侧栏与详情缓存 */ }
+      }
+
+      renderSidebarPlaylists(box);
+    },
+  }, { always: true, action: addBtn, emptyHint: "还没有歌单，点 ＋ 新建" });
   // 收藏歌单取消收藏后由 favs 订阅重画（bootSidebar 已挂监听），这里不用回调
   group("收藏的歌单", favs ?? [], (x) => (x.nickname ? `${x.nickname} 创建` : ""), { kind: "fav" });
 
@@ -580,10 +664,20 @@ export function resetSidebarUser(): void {
   sidebarCreated = [];
   sidebarFavsReady = false;
   sidebarPainted = false;
+  sidebarLoggedIn = false;
 
-  const header = document.querySelector("#user-header");
+  const header = document.querySelector<HTMLElement>("#user-header");
   header?.setAttribute("href", "#/login");
-  header?.setAttribute("title", "点击登录");
+  header?.removeAttribute("role");
+  header?.removeAttribute("aria-haspopup");
+  header?.removeAttribute("aria-expanded");
+  header?.setAttribute("aria-label", "点击登录");
+  header?.removeAttribute("title");
+
+  if (header) header.dataset.tooltip = "点击登录";
+
+  // 通知已打开的个人信息浮窗收起（账号被下线时不能残留在登录页旁边）。
+  window.dispatchEvent(new Event("quaver:user-reset"));
 
   const avatar = document.querySelector<HTMLElement>("#avatar");
 
@@ -631,7 +725,15 @@ async function bootSidebar() {
     const base = me?.base_info;
 
     if (!base?.name) return;
-    document.querySelector("#user-header")!.setAttribute("href", "#/user");
+    sidebarLoggedIn = true;
+    const header = document.querySelector<HTMLElement>("#user-header")!;
+    header.setAttribute("href", "#/user");
+    header.setAttribute("role", "button");
+    header.setAttribute("aria-haspopup", "dialog");
+    header.setAttribute("aria-expanded", "false");
+    header.setAttribute("aria-label", "个人信息");
+    header.removeAttribute("title");
+    header.dataset.tooltip = "个人信息";
     document.querySelector<HTMLElement>("#avatar")!.innerHTML = base.avatar
       ? `<img src="${thumbPic(base.avatar, 90)}" alt=""/>`
       : icons.userPh;
@@ -649,6 +751,27 @@ async function bootSidebar() {
     sidebarCreated = (pl?.playlists ?? []).filter((p) => Number(p.dirid) !== 201);
     const box = document.getElementById("playlists")!;
     renderSidebarPlaylists(box);
+
+    // 自建歌单新建/删除后立即重建侧栏：数据层 emit 时 lib 缓存（mySonglists）已在写操作成功后
+    // 刷新/摘除完毕，这里同步映射成本壳层的 sidebarCreated 并重画，不再发第二次 created-songlists
+    // 请求 —— 从集合页按钮、侧栏 ＋ 或右键菜单任一入口发起都经同一订阅同帧回灌。
+    // 动态 import：lib/playlists 依赖 songlist-detail，别钉进壳层首屏静态闭包（同 playlistMenu）。
+    void import("./lib/playlists")
+      .then(({ isMySonglistsLoaded, onMySonglistsChange, mySonglists }) => {
+        onMySonglistsChange(() => {
+          // 缓存尚未拉过（或写后回源失败）时别把已画出的侧栏清空：数据层没有名单可用。
+          if (!isMySonglistsLoaded()) return;
+          sidebarCreated = mySonglists().map((p) => ({
+            id: p.id,
+            dirid: p.dirid,
+            title: p.title,
+            picurl: p.picurl,
+            songnum: p.songnum,
+          }));
+          renderSidebarPlaylists(box);
+        });
+      })
+      .catch(() => {});
 
     // 收藏的歌单：与创建列表分开拉（未登录/上游失败都不影响已有内容）
     onFavSonglistsChange(() => renderSidebarPlaylists(box));

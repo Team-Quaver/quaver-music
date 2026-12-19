@@ -5,25 +5,26 @@
 // 两种意图共用本弹窗，措辞由 info.switching / info.decision.relation 决定：
 //   同渠道升级 = 「发现新版本」+「立即更新」；换渠道 = 「切换到 …」+「立即切换」，
 //   回退还要多一句版本号会变小的提示（配置/凭证/缓存不受影响）。
-// 阶段机：confirm → downloading → installing（deb/rpm/pacman/flatpak 在终端里装）→ done（问是否退出）
+// 阶段机：confirm → downloading → installing（deb/rpm/pacman/flatpak 确认后在后台装）→ done（确认重启）
 //   或 ready（AppImage 重启 / Windows 退出安装 / dmg 已挂载）。安装口径：
 //   AppImage = 唯一支持原子更新的形态，原位替换文件后提示重启；
 //   Windows = 退出并静默安装；
-//   deb/rpm/pacman/flatpak = 下载到「下载」目录后**在用户终端里**跑发行版包管理器
-//     （pkexec apt/oma install、pkexec zypper/dnf install、pkexec pacman -U、flatpak install），
-//     终端进程退出码 = 成败；成功即自动删掉安装包，然后问用户「现在退出 Quaver 完成更新吗」；
+//   deb/rpm/pacman/flatpak = 下载到「下载」目录后**先经 kdialog/zenity 确认**（优先 kdialog），
+//     确认后由主进程执行发行版包管理器（apt/oma install … -y、dnf/zypper in … -y、
+//     flatpak install --or-update -y --noninteractive [--user]、pacman -U --noconfirm），
+//     退出码 = 成败；成功即自动删掉安装包，然后在 Electron 内确认是否立即重启（优雅退出后 relaunch）；
 //   dmg = 交给系统挂载。下载由主进程做 sha256 完整性校验，本地已有校验通过的包不会重复下载。
 //   商店托管（APM/星火、如意玲珑容器）：不提供应用内下载 —— picked 为空，弹窗只提醒「等待商店推送新版」。
 //
 // 关闭语义：Esc / 点遮罩 = 「以后再说」，下载中先取消下载（AppImage 临时文件由主进程清理）；
-// 安装已开始后关窗只关界面，终端里的安装照常进行（结果由主进程落盘、下次启动仍能看到新版本）。
+// 安装已开始后关窗只关界面，后台安装照常进行（结果由主进程落盘、下次启动仍能看到新版本）。
 import "./dialog.css";
 import { toast } from "../lib/toast";
 import { channelLabel, describeBuild, renderNotes } from "../lib/update-core";
 import {
   type UpdateInfo, type DownloadHandle, type InstallDone, type InstallWaiter,
   STORE_NAMES, downloadUpdate, finalizeInstall,
-  isPackageKind, quitAndInstallWindows, quitApp, relaunchApp, openReleases, waitInstallDone,
+  isPackageKind, quitAndInstallWindows, relaunchApp, openReleases, waitInstallDone,
 } from "../lib/updater";
 import { setLastNotified } from "../lib/prefs";
 
@@ -37,7 +38,7 @@ const fmtSize = (n: number) => (n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB
 let layer: HTMLElement | null = null;
 let handle: DownloadHandle | null = null;
 
-/** 包管理器安装的等待句柄（关窗时解除登记；终端里的安装不受影响）。 */
+/** 包管理器安装的等待句柄（关窗时解除登记；后台里的安装不受影响）。 */
 let installWaiter: InstallWaiter | null = null;
 
 /** 打开更新弹窗。已有弹窗在开时忽略（启动检查与手动检查不会叠加）。 */
@@ -186,7 +187,14 @@ export function showUpdateDialog(info: UpdateInfo): void {
       handle = null;
 
       // 包管理器安装的结果事件可能来得很快（命令秒退）—— 必须在起安装**之前**登记等待
-      if (kind && isPackageKind(kind)) installWaiter = waitInstallDone(h.id);
+      if (kind && isPackageKind(kind)) {
+        installWaiter = waitInstallDone(h.id);
+        // 主进程要弹 kdialog/zenity 等用户确认，期间让弹窗明确处于等待态
+        barFill.style.setProperty("--w", "100%");
+        barText.textContent = "下载完成，等待确认安装…";
+        setMain("等待确认…", false, () => {});
+        mainBtn.disabled = true;
+      }
 
       const step = await finalizeInstall(info, path, h.id);
       bar.hidden = true;
@@ -207,7 +215,7 @@ export function showUpdateDialog(info: UpdateInfo): void {
       } else if (step.type === "package-installing") {
         showInstalling(step.path, step.command);
       } else if (step.type === "package-manual") {
-        // 起不了终端（极简 WM / 无候选程序 / Flatpak 沙箱里没有 flatpak CLI）：把命令原样交给用户
+        // 起不了确认框 / 包管理器（极简桌面、Flatpak 沙箱里没有 flatpak CLI 等）：把命令原样交给用户
         installWaiter?.cancel();
         installWaiter = null;
         notes.hidden = false;
@@ -215,7 +223,7 @@ export function showUpdateDialog(info: UpdateInfo): void {
           <pre><code>${esc(step.command)}</code></pre>
           <p class="muted">${kind === "flatpak"
             ? "Flatpak 沙箱里不能执行 flatpak install —— 请在<strong>宿主机的终端</strong>里跑上面这条命令，"
-            : "装完后手动删掉安装包，"}然后退出应用重新打开即可使用新版本。</p>`;
+            : "装完后手动删掉安装包，"}然后重启应用即可使用新版本。</p>`;
         skipBtn.hidden = true;
         laterBtn.hidden = false;
         laterBtn.textContent = "稍后";
@@ -246,14 +254,14 @@ export function showUpdateDialog(info: UpdateInfo): void {
     }
   }
 
-  /** 安装中态：终端里在跑包管理器，弹窗只留「在后台继续」+ 命令回显。结果来了再换按钮。 */
+  /** 安装中态：已确认并在后台执行包管理器，弹窗只留「在后台继续」+ 命令回显。结果来了再换按钮。 */
   function showInstalling(path: string, command: string) {
     const dir = path.replace(/[\\/][^\\/]*$/, "");
 
     notes.hidden = false;
-    notes.innerHTML = `<p class="muted">已打开终端，正在执行：</p>
+    notes.innerHTML = `<p class="muted">已确认安装，正在执行：</p>
       <pre><code>${esc(command)}</code></pre>
-      <p class="muted">按终端里的提示操作（可能需要输入管理员密码）。安装成功后会删除安装包 <code>${esc(path)}</code>，并在此询问是否退出应用。</p>`;
+      <p class="muted">如系统弹出管理员授权提示，请按提示完成授权。安装成功后会删除安装包 <code>${esc(path)}</code>，并在此询问是否立即重启应用。</p>`;
     skipBtn.hidden = true;
     laterBtn.hidden = false;
     laterBtn.textContent = "在后台继续";
@@ -269,20 +277,20 @@ export function showUpdateDialog(info: UpdateInfo): void {
       mainBtn.disabled = false;
 
       if (r.ok) {
-        // 装完了：主进程已删包 → 问是否现在退出（用户装的是发行版包，退出后重开即新版）
+        // 装完了：主进程已删包 → 在 Electron 内确认是否立即重启（优雅退出后由 Electron relaunch）
         notes.innerHTML = `<p class="muted">安装成功，安装包已自动删除（<code>${esc(path)}</code>）。</p>
-          <p class="muted">现在退出 Quaver Music 完成更新吗？重新打开即可使用新版本。</p>`;
+          <p class="muted">现在重启 Quaver Music 以使用新版本吗？确认后将优雅退出并自动重新打开。</p>`;
         skipBtn.hidden = true;
         laterBtn.hidden = false;
-        laterBtn.textContent = "稍后自己退出";
+        laterBtn.textContent = "稍后手动重启";
         laterBtn.onclick = close;
-        setMain("退出应用", true, () => { void quitApp(); });
+        setMain("立即重启", true, () => { relaunchApp(); close(); });
         mainBtn.focus();
 
         return;
       }
 
-      // 失败 / 用户关了终端：包留着（可能是权限失败、依赖冲突），指出去向与手动命令
+      // 失败 / 脚本被中止：包留着（可能是权限失败、依赖冲突），指出去向与手动命令
       notes.innerHTML = `<p class="muted">${r.completed
         ? `安装没有成功（${esc(r.error)}）。安装包仍在 <code>${esc(dir)}</code>，可在终端手动执行下面的命令重试：`
         : `没有等到安装结束（${esc(r.error)}）。安装包仍在 <code>${esc(dir)}</code>；如需重试，在终端执行：`}</p>

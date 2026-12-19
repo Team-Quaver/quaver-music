@@ -382,6 +382,20 @@ body.side-collapsed {
 .pl-group:first-child { padding-top: 2px; }
 .pl-cnt { font-weight: 500; }
 
+/* 分组标题行右侧容器：新建动作（＋）+ 计数，展开态贴在标题右边、数字旁。 */
+.pl-group-right { display: inline-flex; align-items: center; gap: 7px; }
+/* 「＋ 新建歌单」小图标按钮：弱样式贴在分组计数旁，悬停才点亮，不单独占一行。
+   缩态随 .pl-group > * 一起隐藏（分组标题退化成虚线；缩态新建走展开态或歌单集合页入口）。 */
+.pl-add {
+  display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0;
+  border: 0; border-radius: 6px; background: transparent; color: var(--idx);
+  cursor: pointer; line-height: 0;
+}
+.pl-add svg { width: 14px; height: 14px; }
+.pl-add:hover { color: var(--ink); background: var(--hover); }
+/* 自建组为空时的提示（仍保留分组标题与 ＋）；缩态随 .pl-empty 口径隐去文字。 */
+.pl-group-empty { padding: 2px 7px 6px; font-size: 11.5px; }
+
 /* 侧栏底部按钮排（设置齿轮 + 缩回/展开）：margin-top:auto 把它顶到侧栏最底 */
 .side-foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 .side-btn {
@@ -486,8 +500,9 @@ body.pl-mode-in .nav, body.pl-mode-in .playlists, body.pl-mode-in .sep {
    ② 对齐：.card 自带 4px 内距 → 把 .grid 左右各外扩 4px，封面左缘就与分区标题、页面标题
       落在同一条竖线上（不碰全局 .card 的内距，首页卡片不受影响）。 */
 .pl-sec + .pl-sec { margin-top: 6px; padding-top: 22px; border-top: 1px solid var(--line); }
-.pl-sec .sec-head { margin-bottom: 12px; }
+.pl-sec .sec-head { margin-bottom: 12px; align-items: center; }
 .pl-sec .grid { margin-right: -4px; margin-left: -4px; }
+.pl-new-btn { margin-left: auto; padding: 5px 12px; font-size: 12px; flex: none; }
 
 /* ===================== 可拖拽分隔条（侧栏右缘 / 停靠队列左缘，逻辑见 shell.ts / QueuePanel.ts） =====================
    命中区 = flex 行内的 10px 竖条：负外边距把自身宽度抵平，悬在两面板接缝上、不改既有版式。
@@ -634,9 +649,7 @@ body:not(.ssd) .content-top::before, body:not(.ssd) .content-top::after { flex-b
    view 填充的节点一进 DOM 即匹配此选择器、从 from 态开始播放
    （无闪烁，不会先 paint 出 1 再跳回 0）。前 3 个直接子元素轻微 stagger（信息头/标题/列表容器），
    第 4 个起统一 delay，长列表不会拖太久。容器 .route 不参与动画 → 搜索栏/侧栏等常驻部分不动。 */
-/* .me（我的页）例外：它自带子元素分级入场（见文件下方「我的」段），不走这条整块动画 ——
-   两层同时淡入会把观感拖糊，也让离场动画要跟这条规则抢 animation 权重。 */
-.route > .entering > *:not(.me) { animation: route-in .26s cubic-bezier(.22,.61,.36,1) both; }
+.route > .entering > * { animation: route-in .26s cubic-bezier(.22,.61,.36,1) both; }
 .route > .entering > *:nth-child(2) { animation-delay: .04s; }
 .route > .entering > *:nth-child(3) { animation-delay: .08s; }
 .route > .entering > *:nth-child(n+4) { animation-delay: .12s; }
@@ -819,8 +832,8 @@ body:not(.ssd) .content-top::before, body:not(.ssd) .content-top::after { flex-b
 .pl-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
 /* 歌手页：头像圆形（与搜索页歌手卡 .art.round 同一语言） */
 .pl-art.round { border-radius: 50%; }
-/* 系统歌单封面：Accent 渐变底。每日使用日历，我喜欢使用纯白实心红心。 */
-.daily-cover, .liked-cover, .local-cover, .cloud-cover {
+/* 系统歌单封面：Accent 渐变底。每日使用日历，我喜欢使用纯白实心红心，历史播放使用时钟。 */
+.daily-cover, .liked-cover, .history-cover, .local-cover, .cloud-cover {
   position: relative; width: 100%; height: 100%; display: grid; place-items: center;
   overflow: hidden; color: #fff; background-color: var(--cvg-accent, var(--acc));
   background:
@@ -829,7 +842,7 @@ body:not(.ssd) .content-top::before, body:not(.ssd) .content-top::after { flex-b
       color-mix(in srgb, var(--cvg-accent, var(--acc)) 76%, #34445c),
       color-mix(in srgb, var(--cvg-accent, var(--acc)) 52%, #070a11));
 }
-.daily-cover::after, .liked-cover::after, .local-cover::after, .cloud-cover::after {
+.daily-cover::after, .liked-cover::after, .history-cover::after, .local-cover::after, .cloud-cover::after {
   content: ""; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(180deg, rgb(255 255 255 / 10%), transparent 36%, rgb(0 0 0 / 10%));
 }
@@ -846,10 +859,15 @@ body:not(.ssd) .content-top::before, body:not(.ssd) .content-top::after { flex-b
   position: relative; z-index: 1; width: 58%; height: auto;
   filter: drop-shadow(0 3px 7px rgb(0 0 0 / 20%));
 }
+.history-cover__clock {
+  position: relative; z-index: 1; width: 58%; height: auto; opacity: .96;
+  filter: drop-shadow(0 3px 7px rgb(0 0 0 / 20%));
+}
 /* 吸顶条里的同款迷你封面：日期必须跟着缩，但不能挤没。 */
 .sticky-bar__art .daily-cover__calendar { width: 24px; }
 .sticky-bar__art .daily-cover__day { top: 59%; font-size: 9px; }
 .sticky-bar__art .liked-cover__heart { width: 19px; height: 19px; }
+.sticky-bar__art .history-cover__clock { width: 19px; height: 19px; }
 .pl-info { min-width: 0; flex: 1; display: flex; flex-direction: column; }
 .pl-name { margin: 0 0 8px; font-size: 26px; font-weight: 800; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-meta { font-size: 12.5px; color: var(--ink2); margin-bottom: 6px; }
@@ -1209,9 +1227,10 @@ body[data-control-bar="floating"] .queue-panel.dock .qp-list {
   border-radius: inherit;
 }
 .pb-cover:hover::after { opacity: 1; }
-.now { min-width: 0; }
-.now .t { font-size: 13px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.now .s { font-size: 11px; color: var(--ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now { flex: 1 1 auto; min-width: 0; }
+.now .t { font-size: 13px; font-weight: 600; color: var(--ink); }
+.now .s { font-size: 11px; color: var(--ink2); }
+.now .s.err { color: #e8747a; }
 
 .pb-mid { display: flex; align-items: center; gap: 6px; margin: 0 auto; }
 /* 音质胶囊：挂在右侧按钮组（循环之后、红心之前），显示当前/生效短档名 */
@@ -1285,7 +1304,6 @@ body[data-control-bar="floating"] .queue-panel.dock .qp-list {
 .pb-play svg { transform-origin: center; }
 @keyframes pb-spin { to { transform: rotate(360deg); } }
 @keyframes pb-pulse { 0%,100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--cvg-accent, var(--cyan)) 33%, transparent); } 50% { box-shadow: 0 0 0 6px transparent; } }
-.pb-err { font-style: normal; color: #e8747a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 .pb-btn {
   border: 0; background: transparent; color: var(--ink3); width: 34px; height: 34px; border-radius: 50%;
   display: grid; place-items: center; cursor: pointer; padding: 0;
@@ -1470,6 +1488,21 @@ html[data-menu-glass="off"] .np-qpill { background: #14171f; border-color: #ffff
   transition: background .12s, color .12s;
 }
 .np-more:hover { background: #ffffff1f; color: #fff; }
+/* 评论入口（⋮ 左侧）：同 .np-more 的 30px 圆钮；右上角 99+ 计数角标。 */
+.np-comment {
+  position: relative; width: 30px; height: 30px; padding: 0;
+  border: 0; border-radius: 50%; background: transparent; color: #fffb;
+  display: grid; place-items: center; cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.np-comment:hover { background: #ffffff1f; color: #fff; }
+.np-comment-badge {
+  position: absolute; top: -3px; right: -3px; min-width: 15px; height: 15px; padding: 0 4px;
+  box-sizing: border-box; border-radius: 999px; background: #fa3e3e; color: #fff;
+  font-size: 9.5px; font-weight: 700; line-height: 15px; text-align: center;
+  pointer-events: none; box-shadow: 0 0 0 1.5px rgb(0 0 0 / .35);
+}
+.np-comment-badge[hidden] { display: none; }
 .np-menu {
   position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 5;
   min-width: 180px; padding: 6px; border-radius: 12px;
@@ -1717,7 +1750,7 @@ html[data-lyric-tint="off"] .np-kara-host { --amll-lp-color: white; }
 .np-meta { position: relative; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 0; max-width: 100%; margin-top: 18px; text-align: right; }
 .np-title { font-size: 22px; font-weight: 800; color: #fff; }
 .np-artist { font-size: 13.5px; color: #fffb; }
-/* 歌名 / 歌手-专辑：一行放不下时在容器内自动滚动（marquee）。
+/* 歌名 / 歌手-专辑（正在播放页）与播放条歌名/歌手：一行放不下时在容器内自动滚动（marquee）。
    实测 inline-block 在受限盒中溢出在右（Chrome 不对超宽行内容做右贴齐），
    故行程为负向：起点 +10px（首字离开左缘渐隐带）→ 终点 -(over+10)px（尾字完整滚入右缘清晰区），
    两端各补偿 10px 渐隐遮罩，保证每个字符都露得出。fill both 让延迟期停于起点。悬停暂停。 */
@@ -1937,13 +1970,30 @@ html[data-lyric-tint="off"] .np-kara-host { --amll-lp-color: white; }
 }
 @keyframes quick-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
-/* ===================== 我的 ===================== */
+/* ===================== 个人信息浮窗 ===================== */
+/* 原独立「我的」页（/user）改为挂在侧栏头像旁的浮窗：内部排版/动画完整沿用原 .me 设计，
+   浮窗只负责外框（玻璃底/描边/阴影走共享菜单规则）与位置；退出登录按钮单独贴右上角。 */
+.user-pop {
+  position: fixed; z-index: 82; left: 8px; top: 8px;
+  width: min(360px, calc(100vw - 16px)); max-height: calc(100vh - 16px);
+  overflow-y: auto; padding: 12px 16px 16px; border-radius: 16px;
+  /* 带 backdrop-filter 的玻璃本体不做 transform 入场，内部沿用 .me 的分级淡入。 */
+  transform: none;
+}
+/* 退出登录固定在浮窗右上角（脱离 .me 流，不占原页面底部按钮位） */
+.user-pop-logout {
+  position: absolute; top: 12px; right: 14px; z-index: 1;
+  padding: 5px 10px; font-size: 12px; border-radius: 8px;
+  animation: me-in .3s cubic-bezier(.22,.61,.36,1) both;
+}
+.user-pop-loading { padding: 28px 0; text-align: center; font-size: 13px; }
+
+/* ===================== 我的（浮窗内沿用原设计） ===================== */
 .me { text-align: center; padding-top: 4vh; display: flex; flex-direction: column; align-items: center; }
 /* —— 进场：分级淡入（容器让位，不走 .route>.entering 的整块动画）——
-   头像 → 昵称 → 徽章 → UID → 会员权益卡 → 退出登录，一路 opacity + translateY 微位移，
+   头像 → 昵称 → 徽章 → UID → 会员权益卡，一路 opacity + translateY 微位移，
    与全站同一套缓动（cubic-bezier(.22,.61,.36,1)）与短时长；头像多一点点 scale 收束
-   （.94→1，与队列面板 scale(.9) 同一语言），是这一串里唯一带「弹」的节拍。
-   节点由 userView 一次 innerHTML 挂上，animation 随挂载即播（不需要 JS 手动加类）。 */
+   （.94→1，与队列面板 scale(.9) 同一语言），是这一串里唯一带「弹」的节拍。 */
 .me > * { animation: me-in .3s cubic-bezier(.22,.61,.36,1) both; }
 .me > *:nth-child(2) { animation-delay: .05s; }
 .me > *:nth-child(3) { animation-delay: .09s; }
@@ -1958,17 +2008,17 @@ html[data-lyric-tint="off"] .np-kara-host { --amll-lp-color: white; }
   from { opacity: 0; transform: translateY(8px) scale(.94); }
   to   { opacity: 1; transform: none; }
 }
-/* —— 离场：退出登录先整页淡出上移一点点，再跳登录页（src/views/_shared.ts 的 exitMe）——
+/* —— 离场：退出登录先浮窗淡出上移一点点，再跳登录页（src/views/_shared.ts 的 exitMe）——
    登录态变化必须走整页跳转才能重置侧栏，所以只能「先把界面收掉」；pointer-events:none
    顺带把连点挡在按钮之外（JS 里也有 leaving 闸门）。 */
-.me.leaving { animation: me-out .18s cubic-bezier(.22,.61,.36,1) both; pointer-events: none; }
+.user-pop.leaving { animation: me-out .18s cubic-bezier(.22,.61,.36,1) both; pointer-events: none; }
 @keyframes me-out {
   from { opacity: 1; transform: none; }
   to   { opacity: 0; transform: translateY(-6px); }
 }
-/* 系统「减弱动效」：进出场都不播（src/views/user.ts 的离场有超时兜底，跳转照走） */
+/* 系统「减弱动效」：进出场都不播（src/views/_shared.ts 的离场有超时兜底，跳转照走） */
 @media (prefers-reduced-motion: reduce) {
-  .me > *, .me.leaving { animation: none; }
+  .me > *, .user-pop.leaving, .user-pop-logout { animation: none; }
   /* 侧栏缩回/展开：直接跳到终态（收字与位移都不做过渡） */
   .sidebar, .user, .user-meta, .avatar, .nav a, .nav a span, .pl, .pname, .side-foot, .side-btn, .side-btn svg { transition: none; }
   /* 歌单显示模式切换的两拍淡出/淡入：同样直接跳终态 */
@@ -1978,14 +2028,13 @@ html[data-lyric-tint="off"] .np-kara-host { --amll-lp-color: white; }
 .avatar-big { width: 96px; height: 96px; border-radius: 50%; background: var(--ph); overflow: hidden; }
 .avatar-big img { width: 100%; height: 100%; object-fit: cover; }
 .ghost-btn { padding: 8px 18px; border-radius: 9px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
-.me .ghost-btn { margin-top: 22px; }
 html:not([data-theme="dark"]) .ghost-btn.danger:hover { background: #fdecec; border-color: #f3b4b4; color: #c62828; }
 .ghost-btn.danger:hover { border-color: #d33; color: #e66; }
 .ghost-btn:not(.danger):hover { border-color: var(--ink2); }
 .ghost-btn:disabled { opacity: .5; cursor: not-allowed; }
 .ghost-btn:disabled:hover { border-color: var(--line); }
 
-/* —— 会员权益卡（/user 页；数据口径见 lib/vip.ts）——
+/* —— 会员权益卡（个人信息浮窗；数据口径见 lib/vip.ts）——
    到期时间是这张卡的主角（.vip-until），下面每行一个档位（绿钻/豪华绿钻/八平台…），
    已过期的行列用同一套危险色标出来（浅色 #c62828 / 深色 #e66，与退出登录按钮的 danger 一致）。
    续费只留一句指路 .vip-note（指向 QQ 音乐官方客户端）—— 本客户端不做内购入口，
@@ -2365,7 +2414,7 @@ body.ssd .winbtns, body.ssd .win-dragtop { display: none; }
    `background + border + box-shadow + backdrop-filter`（改造前是七份，且不透明度各不同，
    所以才会出现「有的菜单看着糊、有的看着是实心」）。
    模糊只写无前缀的 backdrop-filter —— 别补 -webkit-，原因见文件顶部那段。 */
-.ctx-menu, .qtip, .nav-more-pop, .pb-qpop, .pb-lpop, .pb-volpop, .tint-pop, .np-menu, .np-menu-sub-list, .np-qinfo, .queue-panel.float, .eq-dialog, .upd-dialog {
+.ctx-menu, .qtip, .nav-more-pop, .user-pop, .pb-qpop, .pb-lpop, .pb-volpop, .tint-pop, .np-menu, .np-menu-sub-list, .np-qinfo, .queue-panel.float, .eq-dialog, .upd-dialog {
   background: var(--menu-surface);
   border: 1px solid var(--menu-line);
   box-shadow: var(--menu-shadow), inset 0 1px 0 var(--menu-edge);

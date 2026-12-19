@@ -11,6 +11,7 @@ import { coverUrl, getLastStream, getStreamTiers, getSessionQuality, effectiveQu
 import { fmtDur } from "../lyric";
 import { icons } from "../lib/icons";
 import { mountSparkleTransportControls } from "../sparkle/transport";
+import { marquee } from "../lib/marquee";
 
 const clamp01 = (f: number) => Math.max(0, Math.min(1, f));
 
@@ -23,8 +24,8 @@ export function PlayerBar(): HTMLElement {
     <div class="pb-left">
       <button class="pb-cover" id="pb-cover" title="展开歌词 / 正在播放"></button>
       <div class="now">
-        <div class="t" id="pb-title">未在播放</div>
-        <div class="s" id="pb-sub">点一首歌试试</div>
+        <div class="t np-marquee" id="pb-title"><span class="mt">未在播放</span></div>
+        <div class="s np-marquee" id="pb-sub"><span class="mt">点一首歌试试</span></div>
       </div>
     </div>
     <div class="pb-mid">
@@ -67,7 +68,8 @@ export function PlayerBar(): HTMLElement {
   `;
 
   const $ = <T extends HTMLElement>(id: string) => el.querySelector<T>("#" + id)!;
-  const cover = $("pb-cover"), title = $("pb-title"), sub = $("pb-sub");
+  const cover = $("pb-cover"), titleBox = $("pb-title"), subBox = $("pb-sub");
+  const setTitle = marquee(titleBox), setSub = marquee(subBox);
   const time = $("pb-time"), fill = $("pb-fill");
   const play = $("pb-play"), prev = $<HTMLButtonElement>("pb-prev"), loop = $<HTMLButtonElement>("pb-loop"), love = $("pb-love");
   const queueBtn = $<HTMLButtonElement>("pb-queue");
@@ -498,22 +500,17 @@ export function PlayerBar(): HTMLElement {
     const s = player.current;
     const titleText = s ? songTitle(s) : "未在播放";
 
-    if (titleText !== lastTitle) { title.textContent = titleText; lastTitle = titleText; }
+    if (titleText !== lastTitle) { setTitle(titleText); lastTitle = titleText; }
 
     // 错误条与歌手行共用 sub：签名含错误文案，出现/变化/消失各重画一次
     const singerLine = s ? (s.singer ?? []).map((x) => x.name).join(" / ") : "点一首歌试试";
-    const subSig = player.error && !player.loading ? "ERR:" + player.error : singerLine;
+    const isError = !!(player.error && !player.loading);
+    const subSig = isError ? "ERR:" + player.error : singerLine;
 
     if (subSig !== lastSub) {
       lastSub = subSig;
-
-      if (player.error && !player.loading) {
-        const e = document.createElement("i");
-        e.className = "pb-err";
-        e.textContent = player.error;
-        sub.innerHTML = "";
-        sub.append(e);
-      } else sub.innerHTML = singerLine;
+      subBox.classList.toggle("err", isError);
+      setSub(isError ? player.error ?? "" : singerLine);
     }
 
     const pic = s ? coverUrl(s, 150) : "";

@@ -21,7 +21,10 @@ const src = {
   songMenu: read("src/components/SongMenu.ts"),
   plMenu: read("src/components/PlaylistMenu.ts"),
   playlists: read("src/lib/playlists.ts"),
+  songlistDetail: read("src/lib/songlist-detail.ts"),
+  dialog: read("src/components/CreatePlaylistDialog.ts"),
   favs: read("src/lib/favs.ts"),
+  songlistGo: readFileSync(join(root, "..", "vendor", "Typhoeus-go", "qqmusic", "modules", "songlist.go"), "utf8"),
   appGo: readFileSync(join(root, "..", "vendor", "Typhoeus-go", "server", "handlers_content.go"), "utf8")
     + readFileSync(join(root, "..", "vendor", "Typhoeus-go", "server", "app.go"), "utf8"),
   pkg: read("package.json"),
@@ -44,9 +47,36 @@ const re = (hay, rx) => rx.test(hay);
 const noComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
 
 // ============ 1. 菜单结构与标签 ============
-for (const label of ["立即播放", "插队播放", "删除歌单", "取消收藏"]) {
+for (const label of ["立即播放", "插队播放", "重命名", "删除歌单", "取消收藏"]) {
   ok(`菜单项「${label}」存在`, has(src.plMenu, `label: "${label}"`));
 }
+
+ok("菜单: 自建歌单可重命名（浮窗预填标题 → renameSonglist → onRenamed 回调）",
+  has(src.plMenu, "renameMenuItem(pl, opts)")
+  && has(src.plMenu, "showRenamePlaylistDialog(pl.title)")
+  && has(src.plMenu, "renameSonglist({ id: Number(pl.id), dirid: pl.dirid }, name)")
+  && has(src.plMenu, "opts.onRenamed?.(pl, r.name)"));
+
+ok("菜单: 重命名浮窗复用歌单名称浮窗并限制 20 字",
+  has(src.dialog, "export function showRenamePlaylistDialog")
+  && has(src.dialog, "showPlaylistNameDialog")
+  && re(src.dialog, /maxLength:\s*20/));
+
+ok("playlists: renameSonglist 走 POST /songlist/rename，只送 tid 与 name",
+  has(src.playlists, '"/songlist/rename"')
+  && re(src.playlists, /postJson<[\s\S]{0,200}\(\s*"\/songlist\/rename",\s*\{ tid, name: trimmed \},?\s*\)/)
+  && has(src.playlists, "loadMySonglists(true)")
+  && has(src.playlists, "noteSonglistRename(tid, finalName)")
+  && has(src.playlists, "emitMySonglistsChange()"));
+
+ok("songlist-detail: noteSonglistRename 更新缓存标题并广播",
+  has(src.songlistDetail, "export function noteSonglistRename")
+  && re(src.songlistDetail, /noteSonglistRename[\s\S]{0,400}title[\s\S]{0,200}emit\(key\)/));
+
+ok("shell: 重命名后同步侧栏条目与当前歌单页 hash",
+  has(src.shell, "onRenamed: (x, title)")
+  && has(src.shell, "history.replaceState")
+  && has(src.shell, "renderSidebarPlaylists(box)"));
 
 ok("菜单: 删除/取消收藏按歌单归属分叉（自建可删、收藏可取消）",
   re(src.plMenu, /if \(opts\.kind === "created"\) \{[\s\S]{0,400}删除歌单[\s\S]{0,600}\} else \{[\s\S]{0,400}取消收藏/));
@@ -75,8 +105,10 @@ ok("shell: 菜单只挂自建/收藏两团（插件歌单组不挂）",
   re(src.shell, /group\("我创建的歌单", sidebarCreated, \(\) => "", \{[\s\S]{0,200}kind: "created"/)
   && re(src.shell, /group\("收藏的歌单", favs \?\? \[\], \(x\) => \(x\.nickname \? `\$\{x\.nickname\} 创建` : ""\), \{ kind: "fav" \}\)/));
 
-ok("shell: 自建歌单删除后从侧栏数据摘除并重画",
-  re(src.shell, /kind: "created",\s*onDeleted: \(x\) => \{[\s\S]{0,160}sidebarCreated\.splice\(at, 1\);[\s\S]{0,80}renderSidebarPlaylists\(box\);/));
+ok("shell: 自建歌单删除后由 mySonglists 订阅统一重画（onDeleted 不再手动摘/重画，避免双重重画）",
+  re(src.shell, /kind: "created",\s*onDeleted: \(x\) => \{\s*const \{ path, query \} = currentRoute\(\);/)
+  && !re(noComments(src.shell), /onDeleted: \(x\) => \{[\s\S]{0,300}(?:sidebarCreated\.splice|renderSidebarPlaylists\(box\))/)
+  && has(src.shell, "onMySonglistsChange(() => {"));
 
 ok("shell: 收藏歌单取消后不用回调（favs 订阅已负责重画）",
   !re(src.shell, /kind: "fav"[\s\S]{0,120}onDeleted/));
@@ -152,6 +184,23 @@ ok("go: 删除要求登录态（call 的 needLogin 守卫）",
 ok("go: retCode 兜底核验（业务码非零已在 ParseCGIData 报错，这里回 {ok} 信封）",
   re(src.appGo, /handleSonglistDelete[\s\S]{0,600}retCode[\s\S]{0,200}writeOK\(w, map\[string\]any\{"ok": resp\.RetCode == 0\}\)/));
 
+ok("go: POST /songlist/rename 已注册", re(src.appGo, /mux\.HandleFunc\("POST \/songlist\/rename", a\.handleSonglistRename\)/));
+
+ok("go: rename handler 走 songlist.Rename（写后失败不重试）",
+  re(src.appGo, /handleSonglistRename[\s\S]{0,1600}a\.songlist\.Rename\(tid, name\)/)
+  && has(src.appGo, `payload["writeAttempted"] = true`)
+  && has(src.appGo, `payload["verification"] = "unconfirmed"`)
+  && has(src.appGo, "!re.WriteAttempted"));
+
+ok("go: Rename 四步链路 + 写前读回其他设置 + 写后读回校验",
+  re(src.songlistGo, /func \(m \*SonglistModule\) Rename[\s\S]{0,2500}GetPlaylistByUin[\s\S]{0,2200}readPlaylistEditInfo\(dirID\)[\s\S]{0,1800}editPlaylist\(dirID, name, before\)[\s\S]{0,2600}readPlaylistEditInfo\(dirID\)/)
+  && has(src.songlistGo, `"uniform_get_Dissinfo"`)
+  && has(src.songlistGo, `"EditPlaylist"`)
+  && has(src.songlistGo, `"mask", 95`)
+  && has(src.songlistGo, `"optype", 3`)
+  && has(src.songlistGo, `"dirNewtaglist"`)
+  && has(src.songlistGo, "after.Title != name"));
+
 // ============ 5. 取消收藏：走 favs 单一真相 ============
 ok("plMenu: 取消收藏走 toggleFavSonglist（乐观更新 + 失败回滚，与歌单页红心同一写入口）",
   re(src.plMenu, /await toggleFavSonglist\(\{ id: pl\.id, title: pl\.title \}\)/));
@@ -171,7 +220,7 @@ ok("views: 点击期间不再临时订阅（旧写法 off() 在 finally 里，�
   !re(noComments(views), /btn\.onclick = async \(\) => \{\s*const off = onFavSonglistsChange/));
 
 ok("views: playlistView 把退订登记交给 renderRoute（路由切换/打断丢弃不留死监听）",
-  re(views, /actions: await favSonglistButton\(\{[\s\S]{0,300}\}, cleanups\)\.catch\(\(\) => null\),/));
+  re(views, /actions: await favSonglistButton\(favMeta, cleanups\)\.catch\(\(\) => null\),/));
 
 ok("views: 两个带订阅的出口都返回 cleanup（空歌单早退 + 正常结束）",
   (views.match(/return \(\) => cleanups\.forEach\(\(f\) => f\(\)\);/g) ?? []).length >= 2);

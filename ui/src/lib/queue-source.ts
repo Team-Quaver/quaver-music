@@ -13,6 +13,7 @@ const FIXED_LABELS = new Map<string, string>([
   ["/", "首页"],
   ["/daily", "每日 30 首"],
   ["/liked", "我喜欢"],
+  ["/history", "历史播放"],
   ["/local", "本地音乐"],
   ["/cloud", "音乐网盘"],
   ["/all", "所有音乐"],

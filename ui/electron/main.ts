@@ -278,6 +278,10 @@ function applyThemeSource() {
 // 端口被占时 native-server 自动回落系统分配（设置本来就在 conf 里，不受影响）。
 const STABLE_PORT = 4174;
 
+// 开发态 HMR 的 vite dev server 端口（pnpm app:dev）：HMR 客户端按这个 origin 连回来，稳定才好用。
+// 占用时直接启动失败（strictPort）—— 静默换端口只会让「我怎么连不上刚才那个」变成玄学。
+const DEV_SERVER_PORT = Number.parseInt(process.env.QUAVER_DEV_PORT ?? "", 10) || 5173;
+
 // 兜底护栏：主进程任何未捕获异常/未处理 rejection 都会让 Electron 弹
 // 「A JavaScript error occurred in the main process」并可能带走整个应用 —— 一次后台网络
 // 中断不该炸掉正在放歌的窗口。这里只记账不退场；真出问题时看日志定位，而不是让用户点 Ok。
@@ -818,8 +822,8 @@ async function createWindow() {
   // —— ① 先建窗、后等后端：窗口一建好就有画面，空窗期（sidecar 解包 + 服务端就绪，最长 15s）
   // 由同窗闪屏盖住（splash.ts）—— 闪屏是主程序自己的窗口亮起的内容：同尺寸、同底色、同装饰，
   // 交接发生在同一个窗口里，不是居中悬浮的独立小窗。闪屏只给冷启动路径：重建窗口（cachedUrl）
-  // 与集成测试（QUAVER_URL）没有慢空窗，不放。
-  const warmBoot = !!cachedUrl || !!process.env.QUAVER_URL;
+  // 与集成测试（QUAVER_URL）、开发态 HMR（QUAVER_DEV_SERVER）没有慢空窗，不放。
+  const warmBoot = !!cachedUrl || !!process.env.QUAVER_URL || process.env.QUAVER_DEV_SERVER === "1";
   // macOS 的 CSD 走 hiddenInset：没有标题栏，但保留系统红绿灯（macOS HIG），
   // frame 必须为 true —— frame:false 会把红绿灯一起摘掉；内容仍铺满整窗。
   // 渲染层据此挂 body.mac-csd：隐藏自绘三钮，并把侧栏顶部让出一条红绿灯带（style.css）。
@@ -922,6 +926,29 @@ async function createWindow() {
 
   // —— ② 慢路径（闪屏全程在画面顶上）：sidecar 健康 + 服务端就绪 ——
   let url = cachedUrl;
+
+  // 开发态 HMR（pnpm app:dev）：就地起 vite dev server，窗口直接加载它 —— 源码一改由 HMR
+  // 推给窗口，不再每次都 build + 重启。与 preview 同一条慢路径，差别只在「服务产物」还是
+  // 「服务源码」；sidecar 仍必须先拉（vite.config.ts 加载时会 import relay.ts，后者只读
+  // 一次 QUAVER_API）。端口占用直接失败（strictPort），别静默漂到别的 origin。
+  if (!url && process.env.QUAVER_DEV_SERVER === "1") {
+    log("[quaver] starting vite dev server…");
+    sidecar = spawnSidecar();
+
+    if (sidecar) await waitSidecar(sidecar.port);
+
+    const { createServer } = await import("vite");
+
+    const server = await createServer({
+      configFile: join(UI_ROOT, "vite.config.ts"),
+      server: { host: "127.0.0.1", port: DEV_SERVER_PORT, strictPort: true },
+    });
+
+    await server.listen();
+    url = server.resolvedUrls?.local?.[0] ?? `http://127.0.0.1:${DEV_SERVER_PORT}/`;
+    cachedUrl = url; // 重建窗口（CSD/SSD）复用同一个 dev server
+    log("[quaver] vite dev server ready:", url);
+  }
 
   if (!url) {
   log("[quaver] module loaded; dist exists:", existsSync(join(DIST, "index.html")));
@@ -1521,6 +1548,25 @@ ipcMain.handle("quaver:weiyun-auth-open", async (_e, rawUrl) => {
       || url.hash
     ) {
       return { ok: false, error: "不是允许打开的微云授权地址" };
+    }
+
+    await shell.openExternal(url.toString());
+
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+});
+
+// 评论验证页：上游在评论过频/需验证码时返回 VerifyUrl，交系统浏览器打开。
+// 只放行腾讯 QQ 域名的 HTTPS 地址，避免把上游字段变成任意 URL 启动器。
+ipcMain.handle("quaver:comment-verify-open", async (_e, rawUrl) => {
+  try {
+    const url = new URL(String(rawUrl ?? ""));
+    const host = url.hostname.toLowerCase();
+
+    if (url.protocol !== "https:" || (host !== "qq.com" && !host.endsWith(".qq.com")) || url.username || url.password) {
+      return { ok: false, error: "不是允许打开的评论验证地址" };
     }
 
     await shell.openExternal(url.toString());

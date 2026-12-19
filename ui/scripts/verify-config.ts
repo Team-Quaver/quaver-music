@@ -178,7 +178,7 @@ eq("其余平台默认后端仍为 Liino", defaults("linux")["Playing.Backend"],
 
 check("macOS 模板落盘 MPV 后端", template("darwin").includes("Backend=MPV"));
 
-eq("侧栏菜单默认顺序（8 项）", defaults()["Style.NavOrder"], "home,guess,daily,liked,playlists,all,local,cloud");
+eq("侧栏菜单默认顺序（9 项）", defaults()["Style.NavOrder"], "home,guess,daily,liked,history,playlists,all,local,cloud");
 
 eq("侧栏菜单默认无隐藏项", defaults()["Style.NavHidden"], "");
 

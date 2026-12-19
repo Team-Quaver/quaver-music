@@ -28,6 +28,7 @@ const loaders = {
   "/guess": () => import("./guess").then((m) => m.default),
   "/daily": () => import("./daily").then((m) => m.default),
   "/liked": () => import("./liked").then((m) => m.default),
+  "/history": () => import("./history").then((m) => m.default),
   "/local": () => import("./local").then((m) => m.default),
   "/cloud": () => import("./cloud").then((m) => m.default),
   "/all": () => import("./all").then((m) => m.default),
@@ -39,7 +40,6 @@ const loaders = {
   "/album": () => import("./album").then((m) => m.default),
   "/settings": () => import("./settings").then((m) => m.default),
   "/log": () => import("./log").then((m) => m.default),
-  "/user": () => import("./user").then((m) => m.default),
   "/login": () => import("./login").then((m) => m.default),
 } satisfies Record<string, Loader>;
 

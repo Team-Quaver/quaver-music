@@ -71,6 +71,10 @@ ok("导航项带 title（缩态只剩图标时靠它认字）",
   /data-nav-id="\$\{n\.id\}" title="\$\{esc\(n\.label\)\}"/.test(shell)
   && /a\.dataset\.route = navPathOf\(item\)[\s\S]{0,200}a\.title = item\.label/.test(navApply));
 
+ok("自定义布局重排复用已有内置锚点（不整批移除重建，保住壳层挂的双击/右键监听）",
+  /existing\.get\(id\) \?\? makeNavAnchor\(item, hidden\.has\(id\)\)/.test(navApply)
+  && !/querySelectorAll<HTMLAnchorElement>\("a\[data-nav-id\]"\)\.forEach\(\(a\) => a\.remove\(\)\)/.test(navApply));
+
 ok("歌单项带 title（同上；收藏的歌单把创建者也缀上）",
   /const title = String\(x\.title \?\? "歌单"\);[\s\S]{0,120}a\.title = sub \? `\$\{title\} · \$\{sub\}` : title;/.test(shell));
 

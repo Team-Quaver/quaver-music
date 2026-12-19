@@ -47,6 +47,13 @@ export const NAV_ITEMS: readonly NavItem[] = [
     iconSvg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20s-7-4.6-9-9c-1.3-3 .8-6.5 4-6.5 2 0 3.5 1.2 5 3 1.5-1.8 3-3 5-3 3.2 0 5.3 3.5 4 6.5-2 4.4-9 9-9 9z"/></svg>',
   },
   {
+    id: "history",
+    path: "#/history",
+    label: "历史播放",
+    // 历史播放：时钟（表盘 + 指针），与每日 30 首/我喜欢的虚拟歌单同一套线性图标口径。
+    iconSvg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.2V12l3.2 1.8"/></svg>',
+  },
+  {
     id: "playlists",
     path: "#/playlists",
     label: "歌单",

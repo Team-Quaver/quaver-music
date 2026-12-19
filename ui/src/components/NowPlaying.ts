@@ -27,6 +27,7 @@ import { pickAux } from "../lyric";
 import { coverUrl, coverUrlCandidates, songTitle, stripEm, qualityShortOf, effectiveQuality, getLastStream } from "../lib/api";
 import type { StreamInfo } from "../lib/streaminfo";
 import { icons } from "../lib/icons";
+import { toast } from "../lib/toast";
 import { getLyricScale, setLyricScale, LYRIC_SCALE_MAX, LYRIC_SCALE_MIN, LYRIC_SCALE_STEP, LYRIC_AUX_MODES, npLyricFullHeight, npLyricHidePlayed, getNpBackgroundRenderer, type LyricAuxMode, type BackgroundRenderer } from "../lib/prefs";
 import { getLyricDelayMs, setLyricDelayMs, fmtLyricDelay, LYRIC_DELAY_STEP_MS, LYRIC_DELAY_MAX_MS } from "../lib/lyric-delay";
 import { isFullscreen, setFullscreen, onFullscreenChange } from "../lib/fullscreen";
@@ -38,6 +39,7 @@ import { currentSpectrumMode, loadSpectrumStyles, spectrumFacade, spectrumMode, 
 import {
   bindNpCoverFlip, coverFlipFrames, COVER_FLIP_MS, type CoverFlipDirection,
 } from "../lib/np-cover-flip";
+import { marquee } from "../lib/marquee";
 
 export function NowPlaying(): HTMLElement {
   const el = document.createElement("div");
@@ -61,6 +63,7 @@ export function NowPlaying(): HTMLElement {
           <div class="np-artist np-marquee" id="np-artist"><span class="mt"></span></div>
           <div class="np-morewrap">
             <button class="np-qpill" id="np-quality" type="button" aria-haspopup="dialog" aria-expanded="false" title="音质"></button>
+            <button class="np-comment" id="np-comment" type="button" aria-label="歌曲评论" title="歌曲评论">${icons.comment}<span class="np-comment-badge" id="np-comment-badge" hidden></span></button>
             <button class="np-more" id="np-more" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false" title="更多操作">${icons.more}</button>
             <div class="np-menu" id="np-menu"></div>
             <div class="np-qinfo" id="np-qinfo" role="dialog" aria-label="音频流信息"></div>
@@ -252,39 +255,8 @@ export function NowPlaying(): HTMLElement {
           : "";
   }
 
-  // 共享 marquee：容器宽 < 文本宽才启用滚动；--mx 行程在溢出量外再补偿两端渐隐遮罩 ±12px，
-  // 保证每一字符都能完整滚进清晰区（右对齐文本溢出在左，故正向平移）。
-  // 文本没变不动 class/变量（notify 每帧跑，防止动画被重启）；ResizeObserver 覆盖窗口缩放重测。
-  function marquee(boxId: string) {
-    const box = $(boxId);
-    const inner = box.querySelector<HTMLElement>(".mt")!;
-    let sig = "";
-
-    function measure() {
-      if (!sig) return;
-      const over = inner.scrollWidth - box.clientWidth;
-      box.classList.toggle("over", over > 1);
-
-      if (over > 1) {
-        // 溢出在右：终点 = -(over+10)，让尾字完整滚进右缘清晰区（起点的 +10 见 CSS）
-        box.style.setProperty("--mx", `${-(over + 10)}px`);
-        box.style.setProperty("--md", `${Math.max(5, Math.round((over + 20) / 32))}s`);
-      }
-    }
-
-    new ResizeObserver(measure).observe(box);
-
-    return (text: string) => {
-      if (text === sig) return;
-      sig = text;
-      inner.textContent = text;
-      box.classList.remove("over");
-      measure();
-    };
-  }
-
-  const setTitle = marquee("np-title");
-  const setArtist = marquee("np-artist");
+  const setTitle = marquee($("np-title"));
+  const setArtist = marquee($("np-artist"));
 
   // —— 更多选项（⋮）：同名搜索 / 跳转歌手（次级菜单） / 跳转专辑 / 翻译选项 ——
   // 翻译与音译是替换关系：三档互斥（关闭 / 翻译 / 音译），且两路都在歌词**下方**那一行。
@@ -316,6 +288,90 @@ export function NowPlaying(): HTMLElement {
 
   const moreBtn = $("np-more");
   const moreMenu = $("np-menu");
+
+  // —— 评论入口：⋮ 左侧的气泡按钮 + 右上角评论数角标（>99 显示 99+）——
+  // 评论数据层与弹窗都动态 import：NP 页在首屏静态闭包里，不能把评论 UI / 数据一起钉进去。
+  const commentBtn = $<HTMLButtonElement>("np-comment");
+  const commentBadge = $<HTMLSpanElement>("np-comment-badge");
+
+  type CommentsLib = typeof import("../lib/comments");
+
+  let commentsLib: CommentsLib | null = null;
+  let commentsLoading: Promise<CommentsLib> | null = null;
+  let commentBadgeKey = "";
+  let commentBadgeSeq = 0;
+
+  const loadComments = (): Promise<CommentsLib> =>
+    (commentsLoading ??= import("../lib/comments").then((m) => (commentsLib = m)));
+
+  function paintCommentBadge(text: string, count: number): void {
+    const hidden = !text || count <= 0;
+
+    if (commentBadge.hidden !== hidden) commentBadge.hidden = hidden;
+
+    if (!hidden && commentBadge.textContent !== text) commentBadge.textContent = text;
+    commentBtn.setAttribute("aria-label", hidden ? "歌曲评论" : `歌曲评论（${count} 条）`);
+  }
+
+  /** 切歌（mid / 数字 id 变化）时才拉计数；同曲靠缓存/去重零请求。 */
+  function syncCommentBadge(song: Song | null | undefined): void {
+    if (!song || song.local || song.directUrl) {
+      commentBadgeKey = "";
+      paintCommentBadge("", 0);
+
+      return;
+    }
+
+    if (!commentsLib) {
+      void loadComments().then(() => syncCommentBadge(player.current)).catch(() => {});
+
+      return;
+    }
+
+    const id = commentsLib.resolveSongId(song);
+    const key = `${song.mid}:${id ?? 0}`;
+
+    if (key === commentBadgeKey) return;
+    commentBadgeKey = key;
+    const seq = ++commentBadgeSeq;
+
+    if (!id) { paintCommentBadge("", 0); return; }
+
+    const cached = commentsLib.peekCommentCount(id);
+
+    paintCommentBadge(cached?.badge ?? "", cached?.count ?? 0);
+
+    commentsLib.fetchCommentCount(id).then((cc) => {
+      if (seq !== commentBadgeSeq || commentBadgeKey !== key) return;
+      paintCommentBadge(cc.badge, cc.count);
+    }).catch(() => {
+      if (seq !== commentBadgeSeq || commentBadgeKey !== key) return;
+      // 失败后清空 key：否则同曲再次 sync 会被「key 未变」直接挡回，永远不再重拉
+      commentBadgeKey = "";
+      paintCommentBadge("", 0);
+    });
+  }
+
+  commentBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const song = player.current;
+
+    if (!song) return;
+    closeMoreMenu();
+
+    if (song.local || song.directUrl) { toast("本地 / 微云曲目暂无在线评论", "err"); return; }
+
+    void loadComments().then((lib) => {
+      if (!lib.resolveSongId(song)) { toast("该曲目暂无在线评论", "err"); return; }
+
+      return import("./CommentsDialog").then(({ showCommentsDialog }) =>
+        showCommentsDialog(song, player.currentSource).then(() => {
+          // 关闭后强制刷新角标（可能发了 / 删了评论）
+          commentBadgeKey = "";
+          syncCommentBadge(player.current);
+        }));
+    }).catch((err) => toast(err instanceof Error ? err.message : String(err), "err"));
+  });
   let singerPanel: HTMLElement | null = null;
   let auxButtons = new Map<LyricAuxMode, HTMLButtonElement>();
   let spectrumToggleBtn: HTMLButtonElement | null = null;
@@ -1322,6 +1378,9 @@ function singerSubmenu(singers: NonNullable<Song["singer"]>) {
     // 封面悬浮感的开关：只在真的在放（有歌 + 未暂停）时挂 .playing，
     // 暂停/无歌收掉投影（CSS 侧过渡到透明，见 .np-cover-wrap::before）
     el.classList.toggle("playing", !!s && player.playing);
+
+    // 评论角标：NP 展开时按当前曲同步（收起时不可见，不必为浏览中的每首歌打上游）
+    if (open) syncCommentBadge(s);
 
     // 菜单开着时同步翻译选项（外部插件 toggleTrans 等别的改法也能跟上）
     if (menuOpen()) { syncAuxButtons(); syncSpectrumMenu(); }
