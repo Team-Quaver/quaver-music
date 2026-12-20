@@ -25,14 +25,18 @@ Quaver Music，最早是为了解决 Linux 上 QQ 音乐官方客户端不好用
 >
 > 若未使用**同等开源协议**，则视为 AGPLv3 违规，遇到的问题后果自负
 >
-> 
-> 
 > 欢迎社区基于 NSH、Asuka、Flutter、GPUI、Iced、Slint、Qt 等其他技术进行移植研究。用户对本项目代码的修改、移植及分发仍受项目现行开源许可证约束，本声明不额外限制许可证授予的权利
 
 > [!WARNING]
 > **免责声明**：
 >
 > 本软件属于 **Vibe Coding** 产物，仅有限代码的 Review 与有限环境下的功能测试（Windows / Linux 的 X86_64）做审计，不做任何可用性担保，按**原样**发行
+>
+
+> [!CAUTION]
+> **Fuck Anthropic, BPC**：
+>
+> 本项目禁止使用 Claude 系列模型，Claude 家族 Harness 贡献，本项目有权关闭因使用 Claude 的合并请求
 >
 
 与此同时，非 WebView 版本的 Quaver Music Astra 也正在路上 -> [传送门](https://github.com/team-quaver/quaver-astra)，复用 Typhoeus-Go 后端，基于 Golang + MyGO 框架设计。
