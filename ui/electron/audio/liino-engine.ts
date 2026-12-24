@@ -20,6 +20,7 @@ import {
   caught, decodeFormatHint, liinoDevicePlan, liinoEqPlan, liinoMasterGain, liinoStateFields, resolveLiinoLibrary,
   type LiinoDeviceEntry, type LiinoDevicePlan, type LiinoEqPlan, type LiinoRuntime, type RemoteJson,
 } from "./liino-runtime.ts";
+import { LiinoStallWatchdog, MAX_STALL_RELOADS } from "./liino-stall.ts";
 
 /** 事件轮询周期：25ms 比 30ms 的淡入淡出步进更细，loaded/ended 都在肉眼内落地。 */
 const POLL_MS = 25;
@@ -61,6 +62,7 @@ interface ClockFields {
   position_ms?: number;
   buffer_pos_ms?: number;
   latency_ms?: number;
+  frames?: number; // native pulled 帧数（open/seek 归零）：输出停摆看门狗的信号
 }
 
 interface EventFields {
@@ -116,6 +118,7 @@ interface AudioEvent {
   idle?: boolean;
   epoch?: number;
   message?: string;
+  fatal?: boolean; // true = 不可自动降档/跳曲的致命停手（如输出停摆重载预算用尽）
 }
 
 /** 命令回包的统一形状：各 case 只填自己关心的字段，未填的一律 undefined。
@@ -202,6 +205,11 @@ export class LiinoEngine {
   note: string;                      // 最近一次失败的人话原因（进 status.reason）
   adaptiveRate: boolean;             // Liino：按音源采样率输出（下一首 Open 生效）
   switchDeviceRate: boolean;         // Liino：同时请求声卡切时钟（慢设备可能静音，自动回退）
+  lastFormat: string;                // 上次 load 的 decodeFormatHint 容器提示（停摆 reload 原样带上）
+  /** 输出停摆看门狗纯状态机（3000ms 窗口 / 2000ms 宽限 / 单曲最多 2 次自动 reload）。 */
+  stallWatchdog: LiinoStallWatchdog;
+  /** 当前这一代 load 是否已收到 `loaded`：起播交给渲染层起播看门狗，收到 loaded 后才判停摆。 */
+  stallLoaded: boolean;
 
   constructor() {
     this.baseUrl = "";
@@ -237,6 +245,9 @@ export class LiinoEngine {
     this.note = "";
     this.adaptiveRate = false;
     this.switchDeviceRate = false;
+    this.lastFormat = "";
+    this.stallWatchdog = new LiinoStallWatchdog();
+    this.stallLoaded = false;
   }
 
   /** 解析随包/开发态的 libliino（幂等：init 与 probe 都走这一条）。 */
@@ -451,10 +462,20 @@ export class LiinoEngine {
         this.onEvent(this.parseJSON<EventFields>(raw), player);
       }
 
-      if (this.st.paused || this.st.idle) return;
+      // 非暂停态每拍只读一次 clock()：位置与看门狗 frames 复用同一次 FFI 结果（非阻塞）。
+      if (this.st.paused || this.st.idle) {
+        this.checkOutputStall(player, null);
 
-      this.st.pos = this.clampedPosition(player);
+        return;
+      }
+
+      const clock = this.parseJSON<ClockFields>(player.clock());
+      const ms = Number(clock?.position_ms);
+      const pos = isFinite(ms) && ms >= 0 ? ms / 1000 : this.st.pos;
+
+      this.st.pos = this.st.dur > 0 ? Math.min(pos, this.st.dur) : pos;
       this.pushState();
+      this.checkOutputStall(player, clock);
     } catch (e) {
       // nextEvent 在 native 事件通道关闭时会抛 LiinoError。这个异常发生在
       // setInterval 回调里，不接住就是主进程未捕获异常；接住后拆掉会话，
@@ -467,6 +488,131 @@ export class LiinoEngine {
       this.send({ t: "error", epoch: this.epoch, message: this.note });
       this.pushState(true);
     }
+  }
+
+  /** 输出停摆看门狗入口：复用 tick 已读到的 clock，不新增 clock() FFI 调用。
+   *  只在「有会话、非 dead、不在 reload、lastUrl 在、非暂停非 idle、本代已 loaded、非终态」计时。 */
+  private checkOutputStall(player: LiinoPlayer, clock: ClockFields | null): void {
+    const frames = clock ? Number(clock.frames) : NaN;
+
+    const eligible = this.player === player && !this.dead
+      && !this.stallWatchdog.stallReloading
+      && this.lastUrl !== ""
+      && !this.st.paused && !this.st.idle
+      && this.stallLoaded
+      && this.endedEpoch !== this.epoch;
+
+    const decision = this.stallWatchdog.tick(Date.now(), eligible, frames);
+
+    if (decision.type === "none") return;
+
+    if (decision.type === "give-up") {
+      this.giveUpStalledPlayback(decision.message);
+
+      return;
+    }
+
+    // tick 跑在 setInterval 回调里，不能 await 重载；stallReloading 已在状态机内置位，
+    // 后续 tick 直接跳过，不会并发重入。
+    void this.reloadStalledPlayer(decision.attempt);
+  }
+
+  /** 停摆自动重载：销毁 native 会话重建，从当前进度按原容器提示重开流。
+   *  destroyPlayer 已停旧会话轮询，旧会话的迟到事件进不来；reload 期间不发 error / ended。 */
+  private async reloadStalledPlayer(attempt: number): Promise<void> {
+    const oldPlayer = this.player;
+    const reloadEpoch = this.epoch;
+    const url = this.lastUrl;
+    const at = this.st.pos;
+    const format = this.lastFormat;
+    let bufferedMs: number | undefined;
+
+    // buffered_ms 只作诊断：仅在触发时读这一次 snapshot()，写进日志，不参与判定。
+    if (oldPlayer && !this.dead) {
+      try {
+        bufferedMs = this.parseJSON<SnapshotFields>(oldPlayer.snapshot())?.buffered_ms;
+      } catch (e) {
+        // SAFETY: catch 边界进来的都是 unknown；只取 message 拼日志，字段缺失兜 "unknown"
+        this.log("[liino] stall snapshot failed:", String(caught(e)));
+      }
+    }
+
+    this.log(`[liino] output stalled 3s, auto reload ${attempt}/${MAX_STALL_RELOADS}: buffered_ms=${String(bufferedMs ?? "unknown")}, pos=${at.toFixed(3)}s`);
+    this.stallWatchdog.resetBaseline(Date.now());
+    // 先归零 native load 世代再销毁：新 Player 的世代从 1 重数。
+    this.generation = 0;
+    this.destroyPlayer();
+    this.st = { ...this.st, paused: false, buffering: true, idle: false };
+    this.pushState(true);
+
+    try {
+      const player = await this.ensurePlayer();
+
+      // ensurePlayer 期间渲染层切歌（epoch 变）/ 暂停 / 停止（lastUrl 清）：静默放弃这次 reload，
+      // 不 open、不发错误，会话留着让后续命令驱动（不覆盖后续命令已落地的 st）。
+      if (this.epoch !== reloadEpoch || this.st.paused || this.st.idle || !this.lastUrl) {
+        return;
+      }
+
+      // 没人接手且会话没建成：引擎会卡在「无会话 + buffering=true」（起播看门狗早已熄灭），
+      // 走 fatal 停手交用户重试（不让渲染层自动降档把队列吃光）。
+      if (!player) {
+        this.giveUpStalledPlayback(`重建音频会话失败：${this.note || "libliino 不可用"}；可按播放重试`);
+
+        return;
+      }
+
+      if (this.player !== player) return;
+
+      player.open(url, {
+        start_ms: Math.max(0, Math.round(at * 1000)),
+        auto_play: true,
+        format: format || undefined,
+      });
+
+      // 新 Player 的 native 世代从 1 重新开始：读 snapshot 重新对齐 generation，
+      // 不归零/不对齐会把新会话事件全当旧事件丢掉。
+      this.generation = 0;
+      const snap = this.parseJSON<SnapshotFields>(player.snapshot());
+      const generation = Number(snap?.gen ?? snap?.generation);
+
+      if (Number.isFinite(generation) && generation > 0) this.generation = generation;
+
+      this.resumeAt = at > 1 ? at : 0;
+      this.endedEpoch = -1;
+      this.st = { ...this.st, pos: at, paused: false, buffering: true, idle: false };
+      // Open 会 Reset DSP 链：重套 EQ 与音量；rampTo(1) 顺带清掉待执行的淡出动作。
+      this.applyEqualizer();
+      this.applyVolume();
+      this.rampTo(1, this.fade.inMs);
+      this.pushState(true);
+    } catch (e) {
+      // SAFETY: catch 边界进来的都是 unknown；只取 message 拼错误事件，字段缺失兜 "unknown"
+      const message = caught(e);
+      // open 抛错走普通 error（不带 fatal）：渲染层现有降档/重新取流路径接手。
+      this.hardFail(message);
+      this.send({ t: "error", epoch: this.epoch, message });
+      this.pushState(true);
+    } finally {
+      // 统一清 reloading 标记并重置基线（含放弃分支与 open 抛错分支）。
+      this.stallWatchdog.finishReload();
+    }
+  }
+
+  /** 预算用尽仍停摆：停手、保留 lastUrl 与进度/时长、发 fatal 错误交给用户手动重试。
+   *  不自动降档、不跳曲，也不再继续自动 reload。 */
+  private giveUpStalledPlayback(message: string): void {
+    const player = this.player;
+
+    if (player && !this.dead) {
+      // SAFETY: catch 边界进来的都是 unknown；只取 message 拼日志，字段缺失兜 "unknown"
+      try { player.stop(); } catch (e) { this.log("[liino] stall give-up stop failed:", String(caught(e))); }
+    }
+
+    this.st = { ...this.st, paused: true, buffering: false, idle: true };
+    this.pushState(true);
+    this.send({ t: "error", epoch: this.epoch, message, fatal: true });
+    this.stallWatchdog.lockOut();
   }
 
   /** native 事件 → 渲染层事件。状态字段一律由 liinoStateFields 单点映射，kind 只管副作用。 */
@@ -507,6 +653,8 @@ export class LiinoEngine {
     switch (ev.kind) {
       case "loaded":
         // 「这条流真的能播」：渲染层用它熄 loading 转圈（与 mpv 的 file-loaded 同语义）
+        this.stallLoaded = true;
+        this.stallWatchdog.resetBaseline(Date.now());
         this.st.pos = this.clampedPosition(player);
         this.maybeResume(player);
         this.send({ t: "loaded", epoch: this.epoch, pos: this.st.pos });
@@ -514,16 +662,20 @@ export class LiinoEngine {
 
         return;
       case "ended":
+        this.stallWatchdog.disarm();
         this.st.pos = this.st.dur;
         this.finishTrack();
 
         return;
       case "failed":
+        this.stallWatchdog.disarm();
         this.send({ t: "error", epoch: this.epoch, message: String(snap?.error ?? "Liino 播放失败") });
         this.pushState(true);
 
         return;
       case "closed":
+        this.stallWatchdog.disarm();
+
         // 正常 stop 会先把 st.paused 置 true；这里仍看到「起播中/播放中」，
         // 说明这是一条被迟到的旧命令拆掉的会话。立即报错让渲染层重试/降档，
         // 不要把它留在 buffering 一直转圈。
@@ -538,6 +690,7 @@ export class LiinoEngine {
         return;
       case "device-lost":
       case "device-changed":
+        this.stallWatchdog.resetBaseline(Date.now(), true);
         this.log("[liino] device event:", ev.kind, snap?.device ?? "", snap?.driver ?? "");
         this.pushState(true);
 
@@ -684,6 +837,7 @@ export class LiinoEngine {
    *  message 由调用方（catch 里）caught(e) 收口成字符串；这里只管标记 + 拆会话。 */
   hardFail(message: string): CommandFailure {
     this.log("[liino] session error:", message);
+    this.stallWatchdog.disarm();
     this.dead = true;
     this.destroyPlayer();
 
@@ -694,6 +848,7 @@ export class LiinoEngine {
     const player = this.player;
     this.player = null;
     this.resumeAt = 0;
+    this.stallWatchdog.disarm();
     this.stopPolling();
     // 作废进行中的 create：晚到的结果会看到代际变了，自行关闭而不是复活会话。
     this.playerGen++;
@@ -806,6 +961,8 @@ export class LiinoEngine {
 
         if (client) this.client = client;
         this.epoch = epoch;
+        // 预算只在渲染层 load（新曲/换档/重试）与用户 play 清零。
+        this.stallWatchdog.resetBudget();
 
         const paused = !!cmd.paused;
         const startAt = Math.max(0, Number(cmd.startAt) || 0);
@@ -827,6 +984,8 @@ export class LiinoEngine {
         this.st = { ...this.st, pos: startAt, dur: 0, paused, buffering: true, idle: false };
         this.endedEpoch = -1;
         this.resumeAt = startAt > 1 ? startAt : 0;
+        this.stallLoaded = false;
+        this.stallWatchdog.resetBaseline(Date.now());
         this.pushState(true);
 
         // SAFETY: catch 边界进来的都是 unknown；只取 message 拼日志/回包，字段缺失兜 "unknown"
@@ -839,6 +998,7 @@ export class LiinoEngine {
         } catch (e) { return this.hardFail(caught(e)); }
 
         this.lastUrl = url;
+        this.lastFormat = format;
         // Open 已同步换代；记下 native 世代，onEvent 用它丢弃上一代排队事件。
         // snapshot 的 gen 就是 gen.curLoad()（Open 在返回前已推进）。
         let snap: SnapshotFields | null = null;
@@ -877,6 +1037,9 @@ export class LiinoEngine {
         if (unloaded && !this.lastUrl) return { ok: false, error: "没有已挂载的播放流" };
 
         this.st.paused = false; // 意图先落地（native 只在变化时推事件，值相同则不推）
+        // 用户 play 清零停摆预算并给 2000ms 宽限；引擎自己的 reload/seek/pause 都不清零。
+        this.stallWatchdog.resetBudget();
+        this.stallWatchdog.resetBaseline(Date.now(), true);
         // 重新起播 = 这一段尾巴要重新算一次曲末：不放开 dedupe，重放到末尾的
         // ended 会被吃掉，队列不再前进（表现还是「播完一首歌卡在这」）。
         this.endedEpoch = -1;
@@ -903,6 +1066,7 @@ export class LiinoEngine {
         const pauseEpoch = this.epoch;
         const pausePlayer = this.player;
         this.st.paused = true;
+        this.stallWatchdog.disarm();
         this.pushState(true);
         // 先淡出、到 0 再真停；期间来了新歌（load 作废这步）就交给它接管
         // SAFETY: catch 边界进来的都是 unknown；只取 message 拼日志/回包，字段缺失兜 "unknown"
@@ -920,6 +1084,7 @@ export class LiinoEngine {
         const stopPlayer = this.player;
         this.resumeAt = 0;
         this.st.paused = true;
+        this.stallWatchdog.disarm();
         this.pushState(true);
 
         this.rampTo(0, this.fade.outMs, () => {
@@ -962,6 +1127,7 @@ export class LiinoEngine {
 
         // 拖进度同样是「这段尾巴重放一次」：曲末 dedupe 必须跟着作废。
         this.endedEpoch = -1;
+        this.stallWatchdog.resetBaseline(Date.now(), true);
         this.st.pos = at; // 乐观位置：seeked/state 事件马上对齐
         this.st.idle = false;
         this.pushState(true);
@@ -1041,6 +1207,7 @@ export class LiinoEngine {
         }
 
         this.device = id;
+        this.stallWatchdog.resetBaseline(Date.now(), true);
 
         return { ok: true, current: id };
       }
@@ -1070,6 +1237,8 @@ export class LiinoEngine {
     if (player && !this.dead) { try { player.stop(); } catch { /* 设备可能已被拆走 */ } }
 
     this.destroyPlayer();
+    this.stallWatchdog.disarm();
+    this.stallLoaded = false;
     this.dead = false;
     this.lastUrl = "";
     this.st = { ...this.st, pos: 0, dur: 0, paused: true, buffering: false, idle: true };

@@ -86,6 +86,7 @@
     "verify:accent": "node scripts/verify-accent.ts",
     "verify:mpv": "node scripts/verify-mpv.ts",
     "verify:liino": "node scripts/verify-liino.ts",
+    "verify:liino-stall": "node scripts/verify-liino-stall.ts",
     "verify:redflag": "node scripts/verify-redflag.ts",
     "verify:local": "node scripts/verify-local.ts",
     "verify:all-songs": "node scripts/verify-all-songs.ts",

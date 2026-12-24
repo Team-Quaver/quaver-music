@@ -405,6 +405,19 @@ class Player {
         this.onEnded();
         break;
       case "error": {
+        if (e.fatal) {
+          // 停摆看门狗预算用尽等致命错误：留可读错误与重试入口，不自动降档/跳曲吃掉队列。
+          const message = e.message || "音频设备长时间没有输出声音";
+
+          this.clearStartWatchdog();
+          this.listenReporter?.setPlaying(false);
+          this.loading = false;
+          this.error = message;
+          this.notify();
+
+          return;
+        }
+
         this.clearStartWatchdog();
         this.listenReporter?.setPlaying(false);
 

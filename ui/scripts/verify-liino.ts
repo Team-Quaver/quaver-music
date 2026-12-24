@@ -30,6 +30,8 @@ const main = src("electron/main.ts");
 const backend = src("electron/audio/backend.ts");
 const engine = src("electron/audio/liino-engine.ts");
 const runtime = src("electron/audio/liino-runtime.ts");
+const stall = src("electron/audio/liino-stall.ts");
+const pipeline = src("../vendor/Liino/pipeline.go");
 
 ok("main.ts 从 backend.ts 引擎门面接入",
   /import \{[^}]*\bbootAudioEngine\b[^}]*\} from "\.\/audio\/backend\.ts"/.test(main)
@@ -140,14 +142,28 @@ ok("自适应采样率只影响下一首（运行中不硬拆输出重时基）"
 
 ok("切声卡时钟可独立关闭，并在慢切换时自动回退",
   /func \(p \*Player\) SetSwitchDeviceRate\(on bool\)/.test(src("../vendor/Liino/liino.go"))
-    && /rateSwitchSlow/.test(src("../vendor/Liino/pipeline.go"))
-    && /700\*time\.Millisecond/.test(src("../vendor/Liino/pipeline.go"))
+    && /rateSwitchLatchWindow\s*=\s*700\s*\*\s*time\.Millisecond/.test(pipeline)
+    && /!p\.rateSwitchSlow/.test(pipeline)
+    && /now\.Sub\(p\.outStart\) >= rateSwitchLatchWindow/.test(pipeline)
+    && /p\.rateSwitchSlow = true/.test(pipeline)
     && /player\.setSwitchDeviceRate\(on\)/.test(engine));
 
+// 626995e 起 detachOutputForRate 返回 (oldRate, retired, ok)：同函数内摘指针并 Stop+Close 失配会话，
+// 调用方在 setStreamFormat（换管道时钟）之前先 detach，且 !ok（已被新 load 顶掉）直接返回。
+const detachStart = pipeline.indexOf("func (p *Player) detachOutputForRate");
+const detachEnd = detachStart >= 0 ? pipeline.indexOf("\n}", detachStart) : -1;
+const detachBody = detachStart >= 0 && detachEnd > detachStart ? pipeline.slice(detachStart, detachEnd + 2) : "";
+const detachStopIdx = detachBody.indexOf("_ = out.Stop()");
+const detachCloseIdx = detachBody.indexOf("_ = out.Close()");
+const detachRetIdx = detachBody.indexOf("return oldRate, true, true");
+
 ok("PipeWire 输出按环形缓冲的时钟打开（换曲换采样率不送错帧）",
-  /Format:\s+pcm\.Format\{SampleRate: rate, Channels: outCh\}/.test(src("../vendor/Liino/pipeline.go"))
-    && /func \(p \*Player\) detachOutputForRate/.test(src("../vendor/Liino/pipeline.go"))
-    && /_ = staleOut\.Stop\(\)/.test(src("../vendor/Liino/pipeline.go")));
+  /Format:\s+pcm\.Format\{SampleRate: rate, Channels: outCh\}/.test(pipeline)
+    && /func \(p \*Player\) detachOutputForRate\(gen uint64, rate int\) \(oldRate int, retired, ok bool\)/.test(pipeline)
+    && /p\.out = nil/.test(detachBody)
+    && detachStopIdx > 0 && detachCloseIdx > detachStopIdx && detachRetIdx > detachCloseIdx
+    && /oldRate, retired, ok := p\.detachOutputForRate\(gen, srcRate\)[\s\S]{0,120}if !ok \{[\s\S]{0,100}return[\s\S]{0,200}p\.setStreamFormat\(gen, srcCh, srcRate\)/.test(pipeline)
+    && /oldRate, retired, ok := p\.detachOutputForRate\(gen, rate\)[\s\S]{0,220}if !ok \{[\s\S]{0,60}return[\s\S]{0,300}p\.setStreamFormat\(gen, ch, rate\)/.test(pipeline));
 
 ok("PipeWire 自适应采样率给流节点带 node.rate（只靠 EnumFormat 图不会切时钟）",
   /add\("node\.rate"/.test(src("../vendor/Liino/third_party/purego-pipewire/internal/capi/properties.go"))
@@ -174,14 +190,86 @@ ok("容器提示：mime 优先 + 档位兜底（Ogg FLAC/7.1 走 ffgo）",
     && decodeFormatHint("", "128") === "mp3");
 
 ok("dev/app/build/typecheck:node 自动补齐 liino-node dist",
-  (src("package.json").match(/node scripts\/ensure-liino-node\.ts/g) ?? []).length === 3
+  (src("package.json").match(/node scripts\/ensure-liino-node\.ts/g) ?? []).length === 4
     && /scripts\/ensure-liino-node\.ts/.test(src("scripts/dev.ts"))
     && /scripts\/dev\.ts/.test(src("package.json")));
+
+// —— 输出停摆看门狗（非暂停态 3s 无音频帧自动 reload 引擎）——
+
+const reloadStart = engine.indexOf("private async reloadStalledPlayer(");
+const reloadBody = reloadStart >= 0 ? engine.slice(reloadStart, engine.indexOf("  /**", reloadStart + 30)) : "";
+const giveUpStart = engine.indexOf("private giveUpStalledPlayback(");
+const giveUpBody = giveUpStart >= 0 ? engine.slice(giveUpStart, engine.indexOf("\n  }\n", giveUpStart)) : "";
+const tickStart = engine.indexOf("  tick(): void {");
+const tickBody = tickStart >= 0 ? engine.slice(tickStart, engine.indexOf("  private checkOutputStall", tickStart)) : "";
+
+ok("停摆看门狗常量：3000ms 窗口 / 2000ms 宽限 / 最多 2 次自动 reload",
+  /STALL_DETECT_TIMEOUT_MS = 3000/.test(stall)
+    && /STALL_GRACE_MS = 2000/.test(stall)
+    && /MAX_STALL_RELOADS = 2/.test(stall));
+
+ok("停摆看门狗纯模块零 electron 依赖且支持注入 now 判定",
+  !/from\s+["']electron["']/.test(stall) && /tick\(now: number, eligible: boolean, frames: number\)/.test(stall));
+
+ok("看门狗复用 tick 的 clock() 帧数（不翻倍 FFI、不阻塞、仅触发读一次 buffered_ms）",
+  /frames\?: number/.test(engine) && (tickBody.match(/\.clock\(\)/g) ?? []).length === 1
+    && /this\.checkOutputStall\(player, clock\)/.test(tickBody)
+    && !/\.waitEvent\(/.test(engine));
+
+ok("reload 走 destroyPlayer + ensurePlayer + open（start_ms / auto_play / 容器提示 format）",
+  /this\.generation = 0;\s*this\.destroyPlayer\(\)/.test(reloadBody)
+    && /await this\.ensurePlayer\(\)/.test(reloadBody)
+    && /player\.open\(url, \{[\s\S]{0,150}start_ms:[\s\S]{0,80}auto_play: true,[\s\S]{0,80}format: format \|\| undefined/.test(reloadBody));
+
+ok("reload 后 generation 先归零再按新 snapshot 对齐，epoch 未变等守卫齐备",
+  /this\.generation = 0;[\s\S]{0,200}player\.snapshot\(\)/.test(reloadBody)
+    && /this\.epoch !== reloadEpoch/.test(reloadBody)
+    && /this\.player !== player/.test(reloadBody)
+    && /this\.st\.paused \|\| this\.st\.idle \|\| !this\.lastUrl/.test(reloadBody)
+    && /this\.stallWatchdog\.finishReload\(\)/.test(reloadBody));
+
+ok("reload 的 ensurePlayer 返回 null：无人接手时报 fatal（带 note）停手，不被静默吞掉",
+  reloadBody.includes('if (!player) {\n        this.giveUpStalledPlayback(`重建音频会话失败：${this.note || "libliino 不可用"}；可按播放重试`);')
+    && /this\.epoch !== reloadEpoch[\s\S]{0,120}return;[\s\S]{0,400}if \(!player\)/.test(reloadBody)
+    && giveUpBody.includes("this.stallWatchdog.lockOut();"));
+
+
+ok("容器提示记住 lastFormat，预算只在渲染层 load 与用户 play 清零",
+  /this\.lastUrl = url;\s*this\.lastFormat = format;/.test(engine)
+    && (engine.match(/this\.stallWatchdog\.resetBudget\(\)/g) ?? []).length === 2);
+
+ok("预算用尽放弃：player.stop + 保留 pos/dur/lastUrl + pushState + fatal error",
+  /player\.stop\(\)/.test(giveUpBody)
+    && /paused: true, buffering: false, idle: true/.test(giveUpBody)
+    && /this\.pushState\(true\)[\s\S]{0,200}this\.send\(\{ t: "error"[\s\S]{0,80}fatal: true \}\)/.test(giveUpBody)
+    && !giveUpBody.includes('this.lastUrl = ""'));
 
 // —— 渲染层识别 ——
 
 const player = src("src/player.ts");
 const transport = src("src/lib/transport.ts");
+const playerErrStart = player.indexOf('      case "error": {');
+const playerFatalStart = player.indexOf("        if (e.fatal) {", playerErrStart);
+
+const playerFatalBlock = playerFatalStart >= 0
+  ? player.slice(playerFatalStart, player.indexOf("\n        }", playerFatalStart))
+  : "";
+
+ok("fatal 错误链路：AudioEvent → transport → player 停手展示可读错误，不降档/不跳曲",
+  /interface AudioEvent \{[\s\S]*?fatal\?: boolean;/.test(engine)
+    && /\| \{ type: "error"; message\?: string; fatal\?: boolean \}/.test(transport)
+    && /type: "error", message: String\(ev\.message \?\? ""\), fatal: ev\.fatal === true/.test(transport)
+    && /if \(e\.fatal\)/.test(playerFatalBlock)
+    && /this\.clearStartWatchdog\(\)/.test(playerFatalBlock)
+    && /this\.loading = false/.test(playerFatalBlock)
+    && /this\.error = message/.test(playerFatalBlock)
+    && /this\.notify\(\)/.test(playerFatalBlock)
+    && /return;/.test(playerFatalBlock)
+    && !/handleStreamError|skipSong/.test(playerFatalBlock)
+    && /void this\.handleStreamError\(/.test(player));
+
+ok("package.json 提供 verify:liino-stall 脚本",
+  /"verify:liino-stall": "node scripts\/verify-liino-stall\.ts"/.test(src("package.json")));
 
 ok("player 识别 status.backend=liino", /st\.backend === "liino" \? "liino" : "mpv"/.test(player));
 
