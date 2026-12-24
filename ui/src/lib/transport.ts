@@ -29,7 +29,7 @@ export type TransportEvent =
   | { type: "canplay" }
   | { type: "ending" } // PCM EOF 已到，但本地队列还有尾音（跨曲重叠窗口）
   | { type: "ended" }
-  | { type: "error"; message?: string };
+  | { type: "error"; message?: string; fatal?: boolean };
 
 export interface Transport {
   readonly kind: TransportKind;
@@ -358,7 +358,7 @@ export class EngineTransport implements Transport {
 
         return;
       case "error":
-        this.emit({ type: "error", message: String(ev.message ?? "") });
+        this.emit({ type: "error", message: String(ev.message ?? ""), fatal: ev.fatal === true });
 
         return;
       case "dead":
