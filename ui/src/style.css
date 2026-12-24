@@ -16,7 +16,7 @@
   --pill: rgba(247,247,248,.55);
   --track: #cfcfd2; --press: #0000000d; --tint-row: #e8f3ee;
   /* 字体族（用户偏好写入；未设置时回退默认栈） */
-  --font-default: "Noto Sans CJK SC", system-ui, -apple-system, sans-serif;
+  --font-default: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   /* 封面染色默认值 = 主题强调色（未播放时与 --acc/--cyan 一致，播放后由 applyCoverTint 覆盖）。
      transition 这两个变量 → 换曲染色时全局平滑过渡（所有消费 var(--cvg-*) 的属性都跟着动）。 */
   --cvg-accent: var(--acc); --cvg-glow: var(--cyan);

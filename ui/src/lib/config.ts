@@ -31,8 +31,8 @@ export function defaultBackend(): "MPV" | "Liino" {
 // 桌面端主进程 readValues() 已补齐全量，这里只是不让两种环境的行为分叉）。改一处要改两处。
 const FALLBACK = {
   "Style.Style": "dark",
-  "Style.DefaultUIFonts": "Source Han Sans,Microsoft Yahei UI",
-  "Style.DefaultLyricsFonts": "Source Han Serif",
+  "Style.DefaultUIFonts": "",
+  "Style.DefaultLyricsFonts": "",
   "Style.ShowTranslation": "True",
   "Style.LyricAux": "translation",
   "Style.LyricScale": "1",
@@ -42,7 +42,7 @@ const FALLBACK = {
   "Style.BackgroundFlow": "1",
   "Style.BackgroundBlur": "70",
   "Style.BackgroundRenderer": "quaver",
-  "Style.NpBackgroundRenderer": "quaver",
+  "Style.NpBackgroundRenderer": "mesh",
   "Style.Tint": "default",
   "Style.TintColor": "#19c2d8",
   "Style.ControlBar": "bottom",
@@ -100,7 +100,7 @@ const FALLBACK = {
   "DesktopLyrics.Backdrop": "0",
   "DesktopLyrics.Scale": "1",
   "DesktopLyrics.Weight": "400",
-  "DesktopLyrics.Font": "Source Han Serif",
+  "DesktopLyrics.Font": "",
   "DesktopLyrics.Border": "1",
   "DesktopLyrics.Shadow": "True",
   "DesktopLyrics.ShadowBlur": "8",

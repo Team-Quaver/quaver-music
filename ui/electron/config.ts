@@ -427,14 +427,14 @@ export const SCHEMA: SectionSpec[] = [
       },
       {
         key: "DefaultUIFonts",
-        def: "Source Han Sans,Microsoft Yahei UI",
-        doc: ["界面字体：CSS font-family 列表（逗号分隔）；留空则用内置默认栈；也可填预设名 system/sans/serif/mono"],
+        def: "",
+        doc: ["界面字体：CSS font-family 列表（逗号分隔）；留空（**默认**）则用系统默认字体；也可填预设名 system/sans/serif/mono"],
         valid: isFontList,
       },
       {
         key: "DefaultLyricsFonts",
-        def: "Source Han Serif",
-        doc: ["歌词字体：同上"],
+        def: "",
+        doc: ["歌词字体：同上，留空（**默认**）则用系统默认字体"],
         valid: isFontList,
       },
       {
@@ -508,9 +508,9 @@ export const SCHEMA: SectionSpec[] = [
       },
       {
         key: "NpBackgroundRenderer",
-        def: "quaver",
+        def: "mesh",
         doc: [
-          "正在播放页（歌词页）的背景呈现风格：quaver=Quaver Design 封面模糊铺底（**默认**）｜mesh=AMLL 网格流动渐变",
+          "正在播放页（歌词页）的背景呈现风格：mesh=AMLL 网格流动渐变（**默认**）｜quaver=Quaver Design 封面模糊铺底",
           "与首页的 BackgroundRenderer 互不影响；插件主题可经 Sparkle SDK 的 background.renderer 接管",
         ],
         valid: (v: string) => ["mesh", "quaver"].includes(v),
@@ -897,9 +897,9 @@ export const SCHEMA: SectionSpec[] = [
       },
       {
         key: "Font",
-        def: "Source Han Serif",
+        def: "",
         doc: [
-          "桌面歌词字体：CSS font-family 列表（逗号分隔）；留空则用内置默认栈；也可填预设名 system/sans/serif/mono。",
+          "桌面歌词字体：CSS font-family 列表（逗号分隔）；留空（**默认**）则用系统默认字体；也可填预设名 system/sans/serif/mono。",
           "与 [Style] DefaultLyricsFonts（正在播放页歌词字体）各自独立，互不跟随。",
         ],
         valid: isFontList,

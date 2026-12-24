@@ -52,8 +52,8 @@ export function setTheme(m: ThemeMode) {
 mq.addEventListener("change", () => { if (getTheme() === "system") applyTheme(); });
 
 // —— 字体 ——
-// 配置文件里存的就是 CSS font-family 列表（与模板示例 `Source Han Sans,Microsoft Yahei UI` 一致），
-// 空值 = 不覆盖，走 style.css 的 --font-default 内置栈。设置页给的是预设，选中后把对应列表写进配置。
+// 配置文件里存的就是 CSS font-family 列表；空值 = 系统默认（不覆盖，走 style.css 的 --font-default 栈）。
+// 设置页给的是预设，选中后把对应列表写进配置。
 export interface FontPreset { label: string; css: string }
 
 export const FONT_PRESETS = {
@@ -166,7 +166,7 @@ export function applyFonts() {
 // 反向依赖，不能反过来 import 渲染层的东西（成环）。改完要自己调 applyBackground()。
 export type BackgroundMode = "off" | "cover" | "custom";
 
-/** 背景呈现风格：quaver = Quaver Design 封面模糊铺底（默认）；mesh = AMLL 网格流动渐变。 */
+/** 背景呈现风格：mesh = AMLL 网格流动渐变；quaver = Quaver Design 封面模糊铺底。 */
 export type BackgroundRenderer = "quaver" | "mesh";
 
 const CONF_TO_BG = { off: "off", cover: "cover", custom: "custom" } as const satisfies Record<string, BackgroundMode>;
@@ -220,9 +220,9 @@ export function setBackgroundBlur(v: number) {
   cfgSetSoon({ "Style.BackgroundBlur": String(clamped) });
 }
 
-/** 正在播放页（歌词页）的背景风格 —— 与首页互不影响。 */
+/** 正在播放页（歌词页）的背景风格 —— 与首页互不影响；默认网格渐变。 */
 export function getNpBackgroundRenderer(): BackgroundRenderer {
-  return lookup(CONF_TO_BG_RENDERER, cfg("Style.NpBackgroundRenderer", "quaver"), "quaver");
+  return lookup(CONF_TO_BG_RENDERER, cfg("Style.NpBackgroundRenderer", "mesh"), "mesh");
 }
 
 export function setNpBackgroundRenderer(r: BackgroundRenderer) {
@@ -976,8 +976,8 @@ export function setDesktopLyricsWeight(v: number) {
   cfgSetSoon({ "DesktopLyrics.Weight": String(clamped) });
 }
 
-/** 桌面歌词字体列表：独立于正在播放页的 Style.DefaultLyricsFonts，输入口径与全局字体相同。 */
-export const getDesktopLyricsFontList = () => cfg("DesktopLyrics.Font", "Source Han Serif");
+/** 桌面歌词字体列表：独立于正在播放页的 Style.DefaultLyricsFonts，输入口径与全局字体相同（空值 = 系统默认）。 */
+export const getDesktopLyricsFontList = () => cfg("DesktopLyrics.Font", "");
 export const getDesktopLyricsFont = () => fontKeyOf(getDesktopLyricsFontList());
 
 export function setDesktopLyricsFontList(css: string) {

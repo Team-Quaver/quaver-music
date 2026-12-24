@@ -359,10 +359,10 @@ eq("Quaver Design 模糊默认 70px", defaults()["Style.BackgroundBlur"], "70");
 
 eq("首页背景风格默认 Quaver Design", defaults()["Style.BackgroundRenderer"], "quaver");
 
-eq("歌词页背景风格默认 Quaver Design", defaults()["Style.NpBackgroundRenderer"], "quaver");
+eq("歌词页背景风格默认网格渐变", defaults()["Style.NpBackgroundRenderer"], "mesh");
 
 check("渲染层 FALLBACK 与 schema 同步（改一处要改两处）",
-  ['"Style.Background": "off"', '"Style.BackgroundImage": ""', '"Style.BackgroundFlow": "1"', '"Style.BackgroundBlur": "70"', '"Style.BackgroundRenderer": "quaver"', '"Style.NpBackgroundRenderer": "quaver"']
+  ['"Style.Background": "off"', '"Style.BackgroundImage": ""', '"Style.BackgroundFlow": "1"', '"Style.BackgroundBlur": "70"', '"Style.BackgroundRenderer": "quaver"', '"Style.NpBackgroundRenderer": "mesh"']
     .every((line) => src("src/lib/config.ts").includes(line)));
 
 // ——— 与 Sparkle 主题的交接：谁管这层背景（口径与 tint 那套逐条对齐）———

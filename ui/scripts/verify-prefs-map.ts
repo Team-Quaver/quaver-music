@@ -130,7 +130,7 @@ eq("更新渠道默认 stable", P.getUpdateChannel(), "stable");
 
 eq("已提醒版本标识默认空", P.getLastNotified(), "");
 
-eq("字体默认（族列表 ⇒ 认成系统默认）", [P.getUiFont(), P.getLyricFont()], ["custom", "custom"]);
+eq("字体默认（系统默认）", [P.getUiFont(), P.getLyricFont(), P.getDesktopLyricsFont()], ["system", "system", "system"]);
 
 eq("背景默认关闭（只有主题底色）", P.getBackgroundMode(), "off");
 
@@ -142,7 +142,7 @@ eq("首页背景风格默认 Quaver Design", P.getBackgroundRenderer(), "quaver"
 
 eq("首页背景模糊默认 70px", P.getBackgroundBlur(), 70);
 
-eq("歌词页背景风格默认 Quaver Design", P.getNpBackgroundRenderer(), "quaver");
+eq("歌词页背景风格默认网格渐变", P.getNpBackgroundRenderer(), "mesh");
 
 eq("控制条默认底部停靠", P.getControlBarMode(), "bottom");
 
@@ -806,7 +806,7 @@ await P.resetConfig();
 eq("重置回到默认", [P.getTheme(), P.getDecode(), P.getFade()], ["dark", "Liino", "normal"]);
 
 eq("背景一并回到默认（FALLBACK 里也得有这些键）",
-  [P.getBackgroundMode(), P.getBackgroundImage(), P.getBackgroundFlow(), P.getBackgroundBlur(), P.getBackgroundRenderer(), P.getNpBackgroundRenderer()], ["off", "", 1, 70, "quaver", "quaver"]);
+  [P.getBackgroundMode(), P.getBackgroundImage(), P.getBackgroundFlow(), P.getBackgroundBlur(), P.getBackgroundRenderer(), P.getNpBackgroundRenderer()], ["off", "", 1, 70, "quaver", "mesh"]);
 
 eq("重置后的落盘值", conf()["Style.Style"], "dark");
 
