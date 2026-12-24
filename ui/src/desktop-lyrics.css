@@ -36,7 +36,7 @@ html, body {
 body {
   user-select: none;
   -webkit-user-select: none;
-  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   /* 覆盖层不吃深浅主题：文字恒白，轮廓靠可调描边与阴影托底 */
   color: #fff;
 }
@@ -321,7 +321,7 @@ body {
   background: rgb(18 21 27 / 92%);
   box-shadow: 0 8px 24px rgb(0 0 0 / 42%);
   color: #fff;
-  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   font-size: 12px;
   line-height: 1.45;
   white-space: pre-line;

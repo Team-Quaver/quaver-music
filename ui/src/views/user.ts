@@ -3,7 +3,7 @@
 // 原「我的」独立页面（/user）改为挂在头像旁的浮窗：头像、昵称、徽章、UID 与会员卡
 // 沿用同一份数据口径（/user/me + /user/vip，见 lib/vip.ts），退出登录按钮固定在浮窗右上角。
 // 登录页（views/login.ts）与未登录态侧栏不受影响。
-import { api, escHtml, identityBadges } from "../lib/api";
+import { api, escHtml, identityBadges, resetQualityForAccount } from "../lib/api";
 import { vipCardHtml, watchVip } from "../lib/vip.ts";
 import { resetFavSonglists } from "../lib/favs";
 import { clearHistory } from "../lib/history.ts";
@@ -202,6 +202,7 @@ async function loadProfile(pop: HTMLElement, token: number) {
       // 服务端现在先清本地凭证再异步通知上游，因此正常请求会很快返回；
       // 1.5s 只是断网兜底，跳转后登录页仍会再清一次侧栏账号态。
       await Promise.all([exitMe(pop), settleIn(api("/login/logout", { method: "POST" }), 1500)]);
+      void resetQualityForAccount();
       location.href = "/login.html";
     };
   } catch {

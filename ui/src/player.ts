@@ -3,7 +3,7 @@
 // 音频走 Transport 抽象（src/lib/transport.ts）：Linux/Windows 默认 Liino 原生引擎（Electron 壳层），
 // macOS 默认 MPV（Liino 标为实验性），
 // 可选浏览器 <audio> 兜底；曲目/队列/循环/歌词归本层，位置/时长/播放态真相在传输层。
-import { api, postJson, coverUrl, resolveStreamUrl, effectiveQuality, getSessionQuality, setSessionQuality, getLastStream, setLastStream, type StreamResult } from "./lib/api";
+import { api, postJson, coverUrl, resolveStreamUrl, effectiveQuality, getSessionQuality, setSessionQuality, getLastStream, setLastStream, invalidateStreamTiers, type StreamResult } from "./lib/api";
 import {
   getDecode, setDecode, getAudioDevice, setAudioDevice, setFade, FADE_PRESETS,
   getFadeMs,
@@ -1208,6 +1208,9 @@ class Player {
   clearForLogout() {
     this.sessionDiscard = true;
     this.accountSeq++;
+    setSessionQuality(null);
+    setLastStream(null);
+    invalidateStreamTiers();
     this.clearStartWatchdog();
 
     if (this.sessionTimer !== null) {

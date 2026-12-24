@@ -264,7 +264,9 @@ eq("桌面歌词字号默认 1", defaults()["DesktopLyrics.Scale"], "1");
 
 eq("桌面歌词字重默认 400", defaults()["DesktopLyrics.Weight"], "400");
 
-eq("桌面歌词字体独立默认宋体", defaults()["DesktopLyrics.Font"], "Source Han Serif");
+eq("桌面歌词字体默认系统默认", defaults()["DesktopLyrics.Font"], "");
+
+eq("界面/歌词字体默认系统默认", [defaults()["Style.DefaultUIFonts"], defaults()["Style.DefaultLyricsFonts"]], ["", ""]);
 
 eq("桌面歌词描边默认 1px", defaults()["DesktopLyrics.Border"], "1");
 
