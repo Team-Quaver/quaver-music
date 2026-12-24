@@ -310,6 +310,22 @@ let lastStream: LastStream | null = null;
 export const getLastStream = () => lastStream;
 export const setLastStream = (s: LastStream | null) => { lastStream = s; };
 
+/** 账号边界（登录 / 退出登录）：清掉本会话音质覆盖与档位缓存，
+ *  并重新拉取当前账号权限的档位表，把默认音质重置为权限内最高档。 */
+export async function resetQualityForAccount(): Promise<void> {
+  setSessionQuality(null);
+  setLastStream(null);
+  tiersCache = null;
+  cfgSet({ "Quality.DefaultQuality": "Auto" });
+
+  try {
+    const t = await getStreamTiers(true);
+    const max = t.max && isQualityId(t.max) ? t.max : null;
+
+    if (max) cfgSet({ "Quality.DefaultQuality": max });
+  } catch { /* 档位表拉不到：保留 Auto，下次拉档位仍会落到权限内最高档 */ }
+}
+
 export interface StreamResult extends LastStream {
   url: string;
   /** 上游声明的容器/编码（"audio/ogg" 等）。仅作解码器选择提示，不参与播放。 */

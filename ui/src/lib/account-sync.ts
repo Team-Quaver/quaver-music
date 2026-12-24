@@ -6,7 +6,7 @@
 //   · 「我喜欢」先拉 20 首的头部窗口 + total 做指纹，真变了才整单重载，避免每分钟搬几百 KB。
 import { player } from "../player";
 import { loadFavSonglists } from "./favs";
-import { api, ApiError } from "./api";
+import { api, ApiError, resetQualityForAccount } from "./api";
 import { resetFavSonglists } from "./favs";
 import { resetSidebarUser } from "../shell";
 import { invalidateCloudLibrary } from "./cloud";
@@ -48,6 +48,7 @@ async function refresh(reason: "wake" | "poll" | "manual"): Promise<void> {
       stopAccountSync();
       resetSidebarUser();
       player.clearForLogout();
+      void resetQualityForAccount();
       location.href = "/login.html";
 
       return;

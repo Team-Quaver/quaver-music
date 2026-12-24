@@ -148,7 +148,7 @@ const loginSource = source
   .replace(/^import[\s\S]*?from\s+["'][^"']+["'];\s*$/gm, "")
   .replace("export default async function", "async function");
 
-const makeLogin = new Function("api", "postJson", "window", "location", "setTimeout", "errText",
+const makeLogin = new Function("api", "postJson", "resetQualityForAccount", "window", "location", "setTimeout", "errText",
   stripTypeScriptTypes(loginSource) + "; return loginView;");
 
 interface PendingRequest {
@@ -213,10 +213,12 @@ const fakeWindow = {
 };
 
 const fakeLocation = { href: "" };
+let resetQualityCalls = 0;
 const api = (path) => new Promise((resolve, reject) => pending.push({ path, resolve, reject }));
 const postJson = (path, body) => new Promise((resolve, reject) => pending.push({ path, body, resolve, reject }));
-const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
-const cleanup = await makeLogin(api, postJson, fakeWindow, fakeLocation, (cb) => delayed.push(cb), (e) => e.message)(fakeRoot);
+const resetQualityForAccount = async () => { resetQualityCalls++; };
+const flush = async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };
+const cleanup = await makeLogin(api, postJson, resetQualityForAccount, fakeWindow, fakeLocation, (cb) => delayed.push(cb), (e) => e.message)(fakeRoot);
 
 ok("运行时：初始探测挂起时不露出二维码兜底入口", fallback.hidden && pending.length === 1);
 
@@ -253,7 +255,7 @@ await flush();
 
 delayed.shift()!();
 
-ok("运行时：快速登录成功跳回首页", fakeLocation.href === "/index.html");
+ok("运行时：快速登录成功重置音质并跳回首页", resetQualityCalls === 1 && fakeLocation.href === "/index.html");
 
 cleanup();
 

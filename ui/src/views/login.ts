@@ -1,5 +1,5 @@
 // Quaver — 路由视图：login（由 src/views/index.ts 按需动态 import，不在首屏解析）
-import { api, postJson } from "../lib/api";
+import { api, postJson, resetQualityForAccount } from "../lib/api";
 import type { LoginChannel, QrResp, QrStatusResp } from "./_shared";
 import { errText } from "./_shared";
 import type { QQQuickResp } from "./_shared";
@@ -100,6 +100,7 @@ export default async function loginView(root: HTMLElement) {
 
         try {
           await postJson("/login/qq-quick", { uin: d.uin ?? 0 });
+          void resetQualityForAccount();
 
           if (stopped) return;
           error.textContent = "✅ 登录成功，正在返回…";
@@ -170,6 +171,9 @@ export default async function loginView(root: HTMLElement) {
 
         if (c.event === 0 && c.done) {
           window.clearInterval(timer);
+          void resetQualityForAccount();
+
+          if (stopped || current !== generation) return;
           lstate.textContent = "✅ 登录成功，正在返回…";
           setTimeout(() => { if (!stopped && current === generation) location.href = "/index.html"; }, 800);
         }
