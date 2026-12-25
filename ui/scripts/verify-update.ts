@@ -272,7 +272,12 @@ section("包管理器安装命令");
   eq("deb: pkexec apt install <abs> -y", C.installCommandFor("deb", "apt", p), `pkexec apt install '${p}' -y`);
   eq("deb 系备选 oma", C.installCommandFor("deb", "oma", p), `pkexec oma install '${p}' -y`);
   eq("rpm: pkexec dnf in <abs> -y", C.installCommandFor("rpm", "dnf", "/home/a/Q.rpm"), "pkexec dnf in '/home/a/Q.rpm' -y");
-  eq("rpm: zypper 同口径", C.installCommandFor("rpm", "zypper", "/home/a/Q.rpm"), "pkexec zypper in '/home/a/Q.rpm' -y");
+  eq("rpm: zypper --no-gpg-checks in --no-confirm --no-recommends <abs>（参数全在包路径前）",
+    C.installCommandFor("rpm", "zypper", "/home/a/Q.rpm"),
+    "pkexec zypper --no-gpg-checks in --no-confirm --no-recommends '/home/a/Q.rpm'");
+  eq("rpm: zypper argv 包路径放最后（不丢参数顺序）",
+    C.installArgvFor("rpm", "zypper", "/home/a b/Q.rpm"),
+    ["pkexec", "zypper", "--no-gpg-checks", "in", "--no-confirm", "--no-recommends", "/home/a b/Q.rpm"]);
   eq("pacman: pacman -U --noconfirm <abs>（非 root 经 pkexec）", C.installCommandFor("pacman", "pacman", "/home/a/Q.pkg.tar.zst"), "pkexec pacman -U --noconfirm '/home/a/Q.pkg.tar.zst'");
   eq("pacman: 已是 root 时不再 pkexec", C.installCommandFor("pacman", "pacman", "/home/a/Q.pkg.tar.zst", { root: true }), "pacman -U --noconfirm '/home/a/Q.pkg.tar.zst'");
   eq("deb: root 时也不 pkexec", C.installCommandFor("deb", "apt", p, { root: true }), `apt install '${p}' -y`);
@@ -298,6 +303,25 @@ section("包管理器安装命令");
     && C.isUserFlatpakInfo("app-path=/opt/flatpak/app/red._0w0.quaver/x86_64/branch/c1/files\n", { userDir: "/opt/flatpak" }));
   check("flatpak 系统级安装不带 --user",
     !C.isUserFlatpakInfo("[Instance]\napp-path=/var/lib/flatpak/app/red._0w0.quaver/x86_64/branch/c1/files\n", { home: "/home/a" }));
+}
+
+// ——— 安装失败原因归纳（主进程捞日志、前端展示为什么退出）———
+section("安装失败原因归纳");
+
+{
+  const zypperOut = "Loading repository data...\nReading installed packages...\nProblem: package quaver-1.2.3.x86_64 requires libfoo, but none of the providers can be installed\nError: Package not found: -y\n";
+  const z = C.summarizeInstallFailure(104, null, false, zypperOut);
+  check("非零退出：summary 带退出码与错误行", z.summary.includes("退出码 104") && z.summary.includes("Error: Package not found"), z.summary);
+  check("非零退出：detail 保留包管理器输出末尾供前端展示", z.detail.includes("Problem:") && z.detail.includes("Package not found"), z.detail);
+
+  const ansi = C.summarizeInstallFailure(1, null, false, "\u001b[31mError: dependency conflict\u001b[0m\n");
+  check("去 ANSI 颜色码，错误行干净可读", ansi.summary.includes("Error: dependency conflict") && !ansi.summary.includes("\u001b"), ansi.summary);
+
+  const sig = C.summarizeInstallFailure(null, "SIGKILL", false, "Killed");
+  check("被信号杀死（未拿到退出码）：说明非正常退出与信号名", sig.summary.includes("SIGKILL") && sig.summary.includes("非正常退出"), sig.summary);
+
+  const silent = C.summarizeInstallFailure(127, null, false, "");
+  check("无任何输出也不留空因", silent.summary.includes("退出码 127") && silent.summary.length > 5, silent.summary);
 }
 
 // ——— release notes 迷你渲染（第三方内容，注入面必须为零）———
@@ -553,6 +577,12 @@ section("安装收尾接线");
     has(up, "${shellQuote(stateFile)}") && has(up, '"$rc" >'));
   check("update.ts: 安装结果推 quaver:update-install-done（含 ok/completed/removed）",
     has(up, '"quaver:update-install-done"') && has(up, "removed: ok"));
+  check("update.ts: 安装脚本把 stdout/stderr 写进日志文件（2>&1 重定向）",
+    has(up, "2>&1") && has(up, "shellQuote(logFile)"));
+  check("update.ts: 失败时读取日志归纳退出原因并随 detail 下发",
+    has(up, "summarizeInstallFailure(rc, signal, timedOut, output)") && has(up, "detail: why.detail"));
+  check("弹窗: 非正常退出与失败都展示原因和包管理器输出末尾",
+    has(dialog, "安装非正常退出（") && has(dialog, "r.detail") && has(dialog, "esc(r.detail)"));
   check("preload: 暴露 onInstallDone 事件", has(noComments(readSrc("electron/preload.cts")), '"quaver:update-install-done"'));
   check("update.ts: pacman 发行版识别（Arch 系 ID/ID_LIKE → pkg=pacman）",
     has(up, 'return "pacman"') && has(up, "PACMAN_LIKE"));

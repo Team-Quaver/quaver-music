@@ -10,8 +10,8 @@
 //   AppImage = 唯一支持原子更新的形态，原位替换文件后提示重启；
 //   Windows = 退出并静默安装；
 //   deb/rpm/pacman/flatpak = 下载到「下载」目录后**先经 kdialog/zenity 确认**（优先 kdialog），
-//     确认后由主进程执行发行版包管理器（apt/oma install … -y、dnf/zypper in … -y、
-//     flatpak install --or-update -y --noninteractive [--user]、pacman -U --noconfirm），
+//     确认后由主进程执行发行版包管理器（apt/oma install … -y、zypper --no-gpg-checks in --no-confirm --no-recommends <包>、
+//     dnf in … -y、flatpak install --or-update -y --noninteractive [--user]、pacman -U --noconfirm），
 //     退出码 = 成败；成功即自动删掉安装包，然后在 Electron 内确认是否立即重启（优雅退出后 relaunch）；
 //   dmg = 交给系统挂载。下载由主进程做 sha256 完整性校验，本地已有校验通过的包不会重复下载。
 //   商店托管（APM/星火、如意玲珑容器）：不提供应用内下载 —— picked 为空，弹窗只提醒「等待商店推送新版」。
@@ -290,11 +290,14 @@ export function showUpdateDialog(info: UpdateInfo): void {
         return;
       }
 
-      // 失败 / 脚本被中止：包留着（可能是权限失败、依赖冲突），指出去向与手动命令
-      notes.innerHTML = `<p class="muted">${r.completed
-        ? `安装没有成功（${esc(r.error)}）。安装包仍在 <code>${esc(dir)}</code>，可在终端手动执行下面的命令重试：`
-        : `没有等到安装结束（${esc(r.error)}）。安装包仍在 <code>${esc(dir)}</code>；如需重试，在终端执行：`}</p>
-        <pre><code>${esc(command)}</code></pre>`;
+      // 失败 / 脚本被中止：包留着（可能是权限失败、依赖冲突），把退出码、包管理器原因与手动命令都给出来
+      notes.innerHTML = `<p class="upd-warn upd-switch is-risk">${r.completed
+        ? `安装没有成功（${esc(r.error)}）。`
+        : `安装非正常退出（${esc(r.error)}）。`}安装包仍在 <code>${esc(dir)}</code>，可在终端手动执行下面的命令重试：</p>`
+        + (r.detail
+          ? `<p class="muted">包管理器退出原因（输出末尾）：</p><pre><code>${esc(r.detail)}</code></pre>`
+          : "")
+        + `<p class="muted">手动重试命令：</p><pre><code>${esc(command)}</code></pre>`;
       skipBtn.hidden = true;
       laterBtn.hidden = false;
       laterBtn.textContent = "稍后";
