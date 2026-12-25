@@ -219,6 +219,8 @@ export interface InstallDone {
   completed: boolean;
   removed: boolean;
   error: string;
+  /** 失败时包管理器的输出末尾（stdout/stderr），弹窗用来展示具体退出原因 */
+  detail?: string;
 }
 
 const installDoneCbs = new Map<string, (r: InstallDone) => void>();

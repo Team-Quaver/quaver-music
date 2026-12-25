@@ -31,6 +31,8 @@ interface UpdateInstallDonePayload {
   /** 安装成功、安装包已自动删除 */
   removed: boolean;
   error: string;
+  /** 失败时包管理器输出末尾（含退出原因） */
+  detail?: string;
 }
 
 // Sparkle 已安装插件与 Marketplace 索引的最小清单（主进程读盘/读远端 JSON 的原样投影；

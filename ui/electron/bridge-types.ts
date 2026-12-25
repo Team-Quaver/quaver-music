@@ -248,7 +248,10 @@ export interface UpdateInstallDone {
   ok: boolean;
   completed: boolean;
   removed: boolean;
+  /** 失败原因摘要（含包管理器输出的关键错误行） */
   error: string;
+  /** 失败时包管理器输出末尾（stdout/stderr），用于前端展示「为什么退出」 */
+  detail?: string;
 }
 
 /** 自更新请求（`quaver:update`）：op 决定其余字段。 */
