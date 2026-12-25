@@ -27,7 +27,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   installCommandFor, isLinuxPkgKind, isUserFlatpakInfo, LINUX_CONFIRM_TOOLS, LINUX_PKG_SUFFIX, LINUX_PKG_TOOLS,
-  shellQuote, type LinuxPkgKind,
+  shellQuote, summarizeInstallFailure, type LinuxPkgKind,
 } from "../src/lib/update-core.ts";
 
 const GITHUB_REPO = "team-quaver/quaver-music";
@@ -243,14 +243,14 @@ async function flatpakUserLevel(): Promise<boolean> {
   } catch { return false; }
 }
 
-/** 一次性安装脚本：执行安装命令 → 成功就删掉安装包 → 把退出码写进状态文件。
+/** 一次性安装脚本：执行安装命令（stdout/stderr 落日志文件）→ 成功就删掉安装包 → 把退出码写进状态文件。
  *  删包放在脚本里而不是只靠主进程：用户装完立刻退出 / 重启应用时，主进程的 watcher 可能没了，
  *  这条 shell 仍然活着，清理由它兜底。主进程随后再 rmQuiet 一次（幂等）。 */
-function buildInstallScript(command: string, stateFile: string, pkgPath: string) {
+function buildInstallScript(command: string, stateFile: string, pkgPath: string, logFile: string) {
   return [
     "#!/bin/sh",
     "# Quaver 更新：由应用生成的一次性安装脚本",
-    command,
+    `${command} > ${shellQuote(logFile)} 2>&1`,
     "rc=$?",
     `[ "$rc" -eq 0 ] && rm -f -- ${shellQuote(pkgPath)}`,
     `printf '%s\\n' "$rc" > ${shellQuote(stateFile)}`,
@@ -277,26 +277,27 @@ async function startInstaller(script: string): Promise<ChildProcess | null> {
 /** 脚本把退出码写到状态文件；这里等它出现。子进程先退出但状态文件没落盘 = 脚本异常中止。 */
 async function waitForExitCode(
   file: string, child: ChildProcess, opts: { timeoutMs: number },
-): Promise<{ rc: number | null; gone: boolean }> {
+): Promise<{ rc: number | null; gone: boolean; signal: string | null; timedOut: boolean }> {
   const deadline = Date.now() + opts.timeoutMs;
   let exited = false;
   let exitAt = 0;
+  let signal: string | null = null;
 
-  child.once("exit", () => { exited = true; exitAt = Date.now(); });
+  child.once("exit", (_code, sig) => { exited = true; exitAt = Date.now(); signal = sig; });
 
   while (Date.now() < deadline) {
     try {
       const text = (await readFile(file, "utf8")).trim();
 
-      if (/^\d+$/.test(text)) return { rc: Number(text), gone: false };
+      if (/^\d+$/.test(text)) return { rc: Number(text), gone: false, signal, timedOut: false };
     } catch { /* 还没写 */ }
 
-    if (exited && Date.now() - exitAt > 2000) return { rc: null, gone: true };
+    if (exited && Date.now() - exitAt > 2000) return { rc: null, gone: true, signal, timedOut: false };
 
     await new Promise((r) => setTimeout(r, 400));
   }
 
-  return { rc: null, gone: false };
+  return { rc: null, gone: false, signal, timedOut: true };
 }
 
 const INSTALL_TIMEOUT_MS = 30 * 60 * 1000;
@@ -304,22 +305,27 @@ const INSTALL_TIMEOUT_MS = 30 * 60 * 1000;
 /** 盯着安装结果：成功 → 删掉安装包；然后无论成败都推一条 quaver:update-install-done 给渲染层，
  *  由弹窗在 Electron 内确认是否立即重启。 */
 async function watchInstall(o: {
-  id: string; path: string; stateFile: string; script: string; child: ChildProcess;
+  id: string; path: string; stateFile: string; script: string; logFile: string; child: ChildProcess;
 }, log: (...args: unknown[]) => void) {
-  const { rc, gone } = await waitForExitCode(o.stateFile, o.child, { timeoutMs: INSTALL_TIMEOUT_MS });
+  const { rc, signal, timedOut } = await waitForExitCode(o.stateFile, o.child, { timeoutMs: INSTALL_TIMEOUT_MS });
   const ok = rc === 0;
 
   if (ok) await rmQuiet(o.path);  // 装好了，安装包没用了 —— 自动清理
+
+  // 失败时从日志文件里把包管理器说的原因捞出来给前端（退出码本身看不出「找不到包」还是「依赖冲突」）
+  const output = ok ? "" : await readFile(o.logFile, "utf8").catch(() => "");
+  const why = ok ? { summary: "", detail: "" } : summarizeInstallFailure(rc, signal, timedOut, output);
 
   const payload = {
     id: o.id,
     ok,
     completed: rc !== null,
     removed: ok,
-    error: ok ? "" : rc !== null ? `安装命令以退出码 ${rc} 结束` : gone ? "安装脚本被意外中止" : "安装超时",
+    error: why.summary,
+    detail: why.detail,
   };
 
-  log(`[quaver] update: install finished (${ok ? "ok" : payload.error})${ok ? `, removed ${o.path}` : ""}`);
+  log(`[quaver] update: install finished (${ok ? "ok" : `${payload.error}${why.detail ? `\n${why.detail}` : ""}`})${ok ? `, removed ${o.path}` : ""}`);
 
   for (const w of BrowserWindow.getAllWindows()) {
     try { w.webContents.send("quaver:update-install-done", payload); } catch { /* 窗口已关 */ }
@@ -327,6 +333,7 @@ async function watchInstall(o: {
 
   await rmQuiet(o.script);
   await rmQuiet(o.stateFile);
+  await rmQuiet(o.logFile);
 }
 
 /** 从下载 URL 取落盘文件名（github assets 的 URL 段就是原始文件名）。 */
@@ -642,8 +649,9 @@ export function setupUpdaterIPC({ log }: { log: (...args: unknown[]) => void }) 
         const stamp = `${process.pid}-${Date.now()}`;
         const stateFile = join(tmpdir(), `quaver-install-${stamp}.rc`);
         const script = join(tmpdir(), `quaver-install-${stamp}.sh`);
+        const logFile = join(tmpdir(), `quaver-install-${stamp}.log`);
 
-        await writeFile(script, buildInstallScript(command, stateFile, path), { mode: 0o700 });
+        await writeFile(script, buildInstallScript(command, stateFile, path, logFile), { mode: 0o700 });
         const started = await startInstaller(script);
 
         if (!started) {
@@ -653,7 +661,7 @@ export function setupUpdaterIPC({ log }: { log: (...args: unknown[]) => void }) 
         }
 
         log(`[quaver] update: confirmed by ${confirm.tool}; installing ${path}（${tool.tool}${user ? " --user" : ""}）`);
-        void watchInstall({ id, path, stateFile, script, child: started }, log);
+        void watchInstall({ id, path, stateFile, script, logFile, child: started }, log);
 
         return { ok: true, id, command, via: confirm.tool };
       }

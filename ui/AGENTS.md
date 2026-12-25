@@ -1142,7 +1142,7 @@ Exec 写死「当前 electron + 仓库 ui/」，落进 `applications/` 就是启
 | 形态 | 命令（路径为绝对路径，单引号转义） |
 | --- | --- |
 | deb 系 | `pkexec apt install <包> -y`（备选 `pkexec oma install <包> -y`） |
-| RPM 系 | `pkexec zypper in <包> -y`（备选 `pkexec dnf in <包> -y`） |
+| RPM 系 | `pkexec zypper --no-gpg-checks in --no-confirm --no-recommends <包>`（`--no-gpg-checks` 是全局参数放 `in` 前；`--no-confirm` 即 `-y` 免确认；参数必须在包路径前，放包后会被 zypper 误判成包名导致找不到包；备选 `pkexec dnf in <包> -y`） |
 | pacman | `pkexec pacman -U --noconfirm <包>`（已是 root 时去掉 `pkexec`） |
 | Flatpak | `flatpak install --or-update -y --noninteractive [--user] <包>`（用户级安装据 `/.flatpak-info` 的 `app-path` 判出后带 `--user`；polkit 由 flatpak 自己弹，**不要**再包 pkexec） |
 
@@ -1161,7 +1161,9 @@ Exec 写死「当前 electron + 仓库 ui/」，落进 `applications/` 就是启
 - 不再起终端。确认通过后主进程把一次性脚本（`buildInstallScript`）交给 `/bin/sh` 后台执行：跑命令 →
   成功即 `rm -f` 安装包 → 写退出码到状态文件。**删包必须留在脚本里**：用户装完就退出应用时主进程的
   watcher 已经没了，只有这条 shell 还活着（主进程成功后再 `rmQuiet` 一次，幂等双保险）。
-- 主进程 `watchInstall` 盯状态文件，推 `quaver:update-install-done`（ok / completed / removed）。
+- 主进程 `watchInstall` 盯状态文件，推 `quaver:update-install-done`（ok / completed / removed / error / detail）。
+  安装命令的 stdout/stderr 由脚本重定向到临时 `.log` 文件；失败（含非零退出码、信号终止、脚本意外中止、超时）
+  时主进程用 `summarizeInstallFailure` 归纳退出原因放进 `error` 与 `detail`，弹窗前端必须展示具体原因与输出末尾。
   弹窗关掉后结果仍在 `updater.ts` 里以 toast 兜底，不静默吞掉。
 - 安装成功后在 Electron 弹窗内确认「立即重启」；`relaunch` 走 `app.relaunch()` + `app.quit()` 优雅退出
   （不要用 `app.exit(0)` 跳过 `before-quit` / `will-quit` 的 sidecar、音频、托盘、热键清理）。

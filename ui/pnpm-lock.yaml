@@ -56,6 +56,7 @@ packages:
 
   '@applemusic-like-lyrics/core@0.6.0':
     resolution: {integrity: sha512-N4JckGSUr5cAet4qtHbLgYf3AYIgfcSUZUtaplJif+ywcG95bfFmZyEVk6JzCQOPwh/0shxXg5d3v0VyO/Qx2g==}
+    deprecated: Vitest was declared as dependency by accident
     peerDependencies:
       '@pixi/app': '*'
       '@pixi/core': '*'

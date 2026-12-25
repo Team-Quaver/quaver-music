@@ -343,7 +343,9 @@ export type AssetKind = "appimage" | "exe" | "dmg" | "deb" | "rpm" | "flatpak" |
 // ——— Linux 包管理器更新：下载后由 kdialog / zenity 确认，再执行包管理器命令 ———
 // 口径（用户约定）：
 //   deb 系   pkexec apt/oma install <abs> -y
-//   RPM 系   pkexec dnf/zypper in <abs> -y
+//   RPM 系   pkexec zypper --no-gpg-checks in --no-confirm --no-recommends <abs>
+//            （--no-gpg-checks 是全局参数放 in 前；--no-confirm 即 -y 免确认；所有参数在包路径前）
+//            备选 pkexec dnf in <abs> -y
 //   pacman   pkexec pacman -U --noconfirm <abs>（pacman 本身不提权 → 非 root 时同样经 pkexec）
 //   Flatpak  flatpak install --or-update -y --noninteractive [--user] <abs>（flatpak 自己经 polkit 提权；
 //            用户级安装必须带 --user）
@@ -398,10 +400,55 @@ export function installArgvFor(
   const argv = kind === "pacman"
     ? [tool, "-U", "--noconfirm", path]
     : kind === "rpm"
-      ? [tool, "in", path, "-y"]
+      ? tool === "zypper"
+        ? [tool, "--no-gpg-checks", "in", "--no-confirm", "--no-recommends", path]
+        : [tool, "in", path, "-y"]
       : [tool, "install", path, "-y"];
 
   return opts?.root ? argv : ["pkexec", ...argv];
+}
+
+/** 归纳包管理器安装失败原因：summary 一行短因（toast / 弹窗标题），detail 为末尾输出（弹窗 <pre>）。
+ *  纯逻辑放这里方便单测；output 为安装命令合并 stdout/stderr 后的原文。 */
+export interface InstallFailureReason {
+  summary: string;
+  detail: string;
+}
+
+export function summarizeInstallFailure(
+  rc: number | null, signal: string | null, timedOut: boolean, output: string,
+): InstallFailureReason {
+  const lines: string[] = [];
+  const ansiRe = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[a-zA-Z]`, "g");
+
+  for (const raw of String(output ?? "").replace(ansiRe, "").split(/\r|\n/)) {
+    const line = raw.trim();
+
+    if (line) lines.push(line);
+  }
+
+  const head = rc !== null
+    ? `安装命令以退出码 ${rc} 结束`
+    : timedOut
+      ? "安装超时未结束"
+      : signal
+        ? `安装进程被信号 ${signal} 终止（非正常退出）`
+        : "安装脚本被意外中止（未拿到退出码）";
+
+  if (lines.length === 0) return { summary: `${head}，包管理器没有输出错误信息`, detail: "" };
+
+  const matched: string[] = [];
+
+  for (const line of lines) {
+    if (/error|problem|not found|no such|cannot|can't|unable|fail|denied|refused|conflict|dependency|requires|missing|错误|失败|找不到|未找到|无法|没有|冲突|依赖|权限|拒绝/i.test(line)) {
+      matched.push(line);
+    }
+  }
+
+  const pool = matched.length ? matched : lines;
+  const reason = pool[pool.length - 1].slice(0, 160);
+
+  return { summary: `${head}：${reason}`, detail: lines.slice(-12).join("\n").slice(0, 2400) };
 }
 
 /**
