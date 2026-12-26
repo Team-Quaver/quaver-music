@@ -1,4 +1,4 @@
-# deb：loong64。依赖口径与 ARM/x86 完全一致（ffmpeg + pipewire 硬依赖，mpv 走 Recommends），
+# deb：loong64。依赖口径与 ARM/x86 完全一致（ffmpeg + pipewire 硬依赖，mpv 走 Suggests），
 # 只把 Electron 换成社区龙芯构建。
 extends:
   - file:../packages/debian/arm-x86.yml

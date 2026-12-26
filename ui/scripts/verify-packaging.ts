@@ -21,6 +21,8 @@ const src = {
   debArm: readRepo("packages/debian/arm-x86.yml"),
   debLoong: readRepo("packages/debian/loong.yml"),
   debAosc: readRepo("packages/debian/loong-aosc.yml"),
+  rpmArm: readRepo("packages/rpm/arm-x86.yml"),
+  rpmLoong: readRepo("packages/rpm/loong.yml"),
   pkg: read("package.json"),
 };
 
@@ -75,18 +77,22 @@ ok("hook: 重建 .pkg.tar.zst 的命令带 --no-xattrs",
 ok("hook: 所有权注释不再声称 bsdtar 不认识 --owner/--group",
   has(src.hook, "bsdtar 也认 --owner/--group") && !has(src.hook, "旧版 libarchive"));
 
-// ④ deb 配置单一真相：依赖/包名/分类收在 deb-common.yml，各架构只覆写自己的差异
-ok("deb-common: 提供共享依赖字段（ffmpeg+pipewire 硬依赖 / mpv Recommends）",
+// ④ deb 配置单一真相：依赖/包名/分类收在 deb-common.yml，各架构只覆写自己的差异。
+// electron-builder 不支持 deb.suggests 且 recommends 缺省会补 libappindicator3-1，
+// 因此固定 recommends: [] + fpm --deb-suggests mpv（Suggests 而非 Recommends）。
+ok("deb-common: 提供共享依赖字段（ffmpeg+pipewire 硬依赖 / mpv Suggests）",
   has(src.debCommon, "packageName: quaver-music")
   && has(src.debCommon, "packageCategory: sound")
   && re(src.debCommon, /depends:\s*\n\s*- ffmpeg\s*\n\s*- pipewire/)
-  && re(src.debCommon, /recommends:\s*\n\s*- mpv/));
+  && has(src.debCommon, "recommends: []")
+  && re(src.debCommon, /fpm:\s*\n\s*- --deb-suggests\s*\n\s*- mpv/));
 
 ok("deb arm/x86: extends deb-common、不重复声明依赖字段",
   has(src.debArm, "extends: file:../packages/debian/deb-common.yml")
   && !has(src.debArm, "packageName:")
   && !has(src.debArm, "depends:")
-  && !has(src.debArm, "recommends:"));
+  && !has(src.debArm, "recommends:")
+  && !has(src.debArm, "suggests"));
 
 ok("deb loong-aosc: extends deb-common、不重复声明依赖字段",
   has(src.debAosc, "file:../packages/debian/deb-common.yml")
@@ -94,7 +100,8 @@ ok("deb loong-aosc: extends deb-common、不重复声明依赖字段",
   && !has(src.debAosc, "packageName:")
   && !has(src.debAosc, "packageCategory:")
   && !has(src.debAosc, "depends:")
-  && !has(src.debAosc, "recommends:"));
+  && !has(src.debAosc, "recommends:")
+  && !has(src.debAosc, "--deb-suggests"));
 
 ok("deb loong-aosc: --architecture 排在 AppStream 位置参数之前（fpm 1.17 要求）",
   src.debAosc.indexOf("--architecture") >= 0
@@ -105,7 +112,14 @@ ok("deb loong: 继续继承 arm-x86 的 fpm/artifact + loong64 运行时",
   has(src.debLoong, "file:../packages/debian/arm-x86.yml")
   && has(src.debLoong, "file:../packages/loong64.yml"));
 
-// ⑤ 门禁接线：verify:packaging 进 verify:static
+// ⑤ RPM：--rpm-tag Suggests: mpv，且不残留 Recommends（flag 必须在位置映射之前）
+ok("rpm arm/x86 + loong: mpv 走 Suggests 而非 Recommends",
+  [src.rpmArm, src.rpmLoong].every((s) =>
+    has(s, '"Suggests: mpv"')
+    && !has(s, "Recommends")
+    && s.indexOf("--rpm-tag") < s.indexOf("red.0w0.quaver.metainfo.xml=")));
+
+// ⑥ 门禁接线：verify:packaging 进 verify:static
 ok("package.json: verify:packaging 已接入 verify:static",
   has(src.pkg, `"verify:packaging": "node scripts/verify-packaging.ts"`)
   && has(src.pkg, "&& node scripts/verify-packaging.ts"));
