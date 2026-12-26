@@ -1,0 +1,47 @@
+/* 头像底部关注浮层：歌手页与关注歌手页共用的唯一一份规则（两个懒加载视图各自 import，不占入口 style.css 预算） */
+
+/* .pl-art 在 style.css 里没有 position:relative（.card .art 有），在这里补齐定位锚与圆形裁切 */
+.pl-art.round,
+.card .art.round { position: relative; overflow: hidden; }
+
+/* 底部 30% 高度（28%~32% 区间）渐变压暗浮层：默认透明且不挡指针 */
+.follow-overlay {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 30%;
+  display: flex; align-items: center; justify-content: center; gap: 4px;
+  margin: 0; padding: 0 6px; border: 0; border-radius: 0;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, .25), rgba(0, 0, 0, .82));
+  color: #fff; font-size: 12px; font-weight: 600; line-height: 1.2;
+  cursor: pointer; opacity: 0; pointer-events: none;
+  transition: opacity .15s ease, color .12s ease;
+}
+.follow-overlay .fo-ic { font-size: 13px; line-height: 1; }
+
+/* 悬停头像、键盘 focus-visible（含焦点仍停在浮层内）时浮现 */
+.pl-art.round:hover .follow-overlay,
+.card .art.round:hover .follow-overlay,
+.pl-art.round:focus-within .follow-overlay,
+.card .art.round:focus-within .follow-overlay,
+.follow-overlay:focus-visible { opacity: 1; pointer-events: auto; }
+
+/* 触屏无悬停：常显，保证能关注/取消关注 */
+@media (hover: none) {
+  .follow-overlay { opacity: 1; pointer-events: auto; }
+}
+
+.follow-overlay:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.follow-overlay:disabled { cursor: default; }
+
+/* 待确认与失败态：用仓库既有危险红（深色 #e66 / 浅色 #c62828，同 .fav-btn.failed 与 danger 按钮），与白色常态区分 */
+.follow-overlay.confirming,
+.follow-overlay.failed { color: #e66; }
+html:not([data-theme="dark"]) .follow-overlay.confirming,
+html:not([data-theme="dark"]) .follow-overlay.failed { color: #c62828; }
+
+/* 列表页因乐观移除重建卡片时，在列表上方兜底展示可见失败原因 */
+.follow-page-error { margin: 0 0 10px; font-size: 12.5px; color: #e66; }
+.follow-page-error[hidden] { display: none; }
+html:not([data-theme="dark"]) .follow-page-error { color: #c62828; }
+
+@media (prefers-reduced-motion: reduce) {
+  .follow-overlay { transition: none; }
+}

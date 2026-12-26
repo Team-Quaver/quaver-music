@@ -1,5 +1,8 @@
 // Quaver — 路由视图：singer（由 src/views/index.ts 按需动态 import，不在首屏解析）
+import "./follow-overlay.css";
+import { mountFollowOverlay } from "../components/FollowOverlay.ts";
 import { api, songSubtitle, songTitle, upPic } from "../lib/api";
+import { getMyMusicid } from "../lib/favs.ts";
 import { renderSongRows } from "../lib/songs";
 import { player } from "../player";
 import type { Song } from "../player";
@@ -19,6 +22,8 @@ export default async function singerView(root: HTMLElement, q: URLSearchParams) 
   const mid = q.get("mid") || "";
   // URLSearchParams.get 已解码过：不要再 decodeURIComponent（名字里带 % 会抛 URIError）
   const name = q.get("name") || "歌手";
+  const cleanups: (() => void)[] = [];
+
   root.append(h("div", "rows", `<div class="muted">加载中…</div>`));
 
   if (!mid) { root.querySelector<HTMLElement>(".rows")!.innerHTML = `<div class="muted">缺少歌手 mid</div>`; return; }
@@ -47,13 +52,20 @@ export default async function singerView(root: HTMLElement, q: URLSearchParams) 
     albumData?.total ? `专辑 ${albumData.total}` : "",
   ].filter(Boolean).join(" · ");
 
-  mountHead(root, {
+  const head = mountHead(root, {
     artHtml: `<img src="${avatar}" alt=""/>`,
     artRound: true,
     name: displayName,
     meta,
     desc: detail?.desc || "",
   });
+
+  // 关注入口挂在信息头头像底部 hover 浮层（不再走 actions 胶囊位；吸顶条小头像不加）；未登录不挂
+  const headArt = head.querySelector<HTMLElement>(".pl-art");
+
+  if (headArt && await getMyMusicid()) {
+    mountFollowOverlay(headArt, { mid, name: displayName, pic: avatar }, cleanups);
+  }
 
   // 吸顶单行条：小头像 + 歌手名在左；条内右侧 = 搜索框 + 分类标签（热歌/新歌/专辑），
   // 两件一起吸顶（下翻时常驻）。搜索框排在筛选标签**左边**（先搜后筛的阅读顺序）。
@@ -220,7 +232,13 @@ export default async function singerView(root: HTMLElement, q: URLSearchParams) 
   }));
   select("hot");
 
-  return () => { window.clearTimeout(kwTimer); sticky.off(); fabs.off(); }; // 滚动监听退订交给 renderRoute
+  return () => {
+    window.clearTimeout(kwTimer);
+    sticky.off();
+    fabs.off();
+
+    for (const f of cleanups) f();
+  }; // 滚动监听与按钮订阅退订交给 renderRoute
 }
 
 // —— 歌手全部专辑页：信息头复用歌手页样式 + 全部分页拉取专辑网格 ——
