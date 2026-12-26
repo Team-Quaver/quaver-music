@@ -1,6 +1,6 @@
 # RPM：x86_64 与 aarch64 共用；loong 由 packages/rpm/loong.yml 复用同一组字段。
 # 关 build-id 链接，避免和别的 Electron 包冲突。
-# ffmpeg + pipewire 是硬依赖；mpv 是可选的弱依赖（Recommends，未装时走随包 Liino 或渲染层兜底）。
+# ffmpeg + pipewire 是硬依赖；mpv 是可选的弱依赖（Suggests，未装时走随包 Liino 或渲染层兜底）。
 extends: file:../packages/electron-builder-base.yml
 rpm:
   packageName: quaver-music
@@ -14,7 +14,7 @@ rpm:
   fpm:
     - --rpm-rpmbuild-define
     - _build_id_links none
-    # fpm 没有 --rpm-recommends：用自定义 spec 标签写 RPM 弱依赖。
+    # fpm 没有 --rpm-suggests：用自定义 spec 标签写 RPM 弱依赖。
     - --rpm-tag
-    - "Recommends: mpv"
+    - "Suggests: mpv"
     - ../packages/linux/red.0w0.quaver.metainfo.xml=/usr/share/metainfo/red.0w0.quaver.metainfo.xml

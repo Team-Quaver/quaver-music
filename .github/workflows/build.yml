@@ -44,7 +44,7 @@
 #     一启动就被 dyld 拒（v0.41 的 macos-15 那份在 macOS 14 上直接 SIGABRT），所以取最低档 14。
 #     Linux 的 AppImage 用 pkgforge AppImage（x86_64/aarch64）；同台的 deb/rpm/pacman
 #     不随包音频运行时 —— ffmpeg/pipewire 为硬依赖，mpv 作为弱依赖/可选依赖
-#     （Deb Recommends / RPM Recommends / pacman optdepends）在安装时按策略解析。
+#     （Deb Suggests / RPM Suggests / pacman optdepends）在安装时按策略解析。
 #
 # 触发：
 #   - push 到 main / PR：只出 artifact
@@ -696,7 +696,7 @@ jobs:
 
       # ── 发行版原生包：deb / rpm / pacman ──
       # 与上面 AppImage 的「自包含」口径相反：这三个包不随包音频运行时，改走发行版依赖
-      # 解析（deb/rpm 硬依赖 ffmpeg + pipewire，mpv 进 Deb Recommends / RPM Recommends /
+      # 解析（deb/rpm 硬依赖 ffmpeg + pipewire，mpv 进 Deb Suggests / RPM Suggests /
       # pacman optdepends；bins.ts 三级兜底自动落宿主 PATH 的系统 mpv）——与 loong64 deb/rpm 同一口径。
       # electron-builder 的 fpm 后端要 rpmbuild（打 rpm）与 bsdtar（组装 pacman 的
       # .pkg.tar.zst），zstd 供 GNU tar --zstd 用；ubuntu runner 都没预装，先装齐。
@@ -750,8 +750,11 @@ jobs:
           if ! grep -qx 'Depends: ffmpeg, pipewire' <<< "$ctrl"; then
             echo "::error::deb 硬依赖不是 ffmpeg + pipewire"; printf '%s\n' "$ctrl"; exit 1
           fi
-          if ! grep -qx 'Recommends: mpv' <<< "$ctrl"; then
-            echo "::error::deb 弱依赖不是 Recommends: mpv"; printf '%s\n' "$ctrl"; exit 1
+          if ! grep -qx 'Suggests: mpv' <<< "$ctrl"; then
+            echo "::error::deb 弱依赖不是 Suggests: mpv"; printf '%s\n' "$ctrl"; exit 1
+          fi
+          if grep -q '^Recommends:' <<< "$ctrl"; then
+            echo "::error::deb 不应再带 Recommends"; printf '%s\n' "$ctrl"; exit 1
           fi
           if ! grep -qE '^Architecture: (amd64|arm64)$' <<< "$ctrl"; then
             echo "::error::deb 架构异常"; printf '%s\n' "$ctrl"; exit 1
@@ -767,9 +770,13 @@ jobs:
           if [ "$req" != 'ffmpeg,pipewire' ]; then
             echo "::error::rpm 硬依赖不是 ffmpeg + pipewire：$req"; exit 1
           fi
+          sug=$(rpm -qp --suggests "$rpm" | sort | paste -sd, -)
+          if [ "$sug" != 'mpv' ]; then
+            echo "::error::rpm 弱依赖不是 Suggests: mpv：$sug"; exit 1
+          fi
           rec=$(rpm -qp --recommends "$rpm" | sort | paste -sd, -)
-          if [ "$rec" != 'mpv' ]; then
-            echo "::error::rpm 弱依赖不是 Recommends: mpv：$rec"; exit 1
+          if [ -n "$rec" ]; then
+            echo "::error::rpm 不应再带 Recommends：$rec"; exit 1
           fi
           if ! rpm -qpl "$rpm" | grep -xF '/usr/share/metainfo/red.0w0.quaver.metainfo.xml' >/dev/null; then
             echo "::error::rpm 缺少 AppStream Metainfo"; exit 1
@@ -949,7 +956,7 @@ jobs:
   # 龙芯客户端：Electron 官方 / electron-builder 上游都不支持 loong64 ——
   #   Electron 用 darkyzhou/electron-loong64 社区构建（版本钉在 packages/loong64.yml，
   #   new-world LoongArch64 / glibc >= 2.38 + LSX）；音频引擎 mpv 不随包捆绑：
-  #   deb/RPM 硬依赖 ffmpeg + pipewire，mpv 为弱依赖（Deb/RPM Recommends）。
+  #   deb/RPM 硬依赖 ffmpeg + pipewire，mpv 为弱依赖（Deb/RPM Suggests）。
   #   打包与其它 Linux 架构同一条 electron-builder 流水线，只在本 job 用 pnpm dlx
   #   临时运行 @loongdotjs 分支的 electron-builder / app-builder-lib / builder-util；
   #   deb 配置与 ARM/x86 共享 deb-common.yml 的同一组依赖字段（另出一份 loongarch64
@@ -1066,7 +1073,7 @@ jobs:
             --config ../packages/rpm/loong.yml
 
       # 硬口径自检：deb 的 Architecture 同时有 loong64（Debian 系）与 loongarch64（AOSC），
-      # rpm=loongarch64；硬依赖都是 ffmpeg + pipewire，mpv 走 Recommends；
+      # rpm=loongarch64；硬依赖都是 ffmpeg + pipewire，mpv 走 Suggests；
       # RPM 不能混进 /usr/lib/.build-id（会与其它 Electron 包撞文件）。
       - name: Verify loong64 package metadata
         working-directory: ui
@@ -1089,8 +1096,12 @@ jobs:
               echo "::error::${deb_arch} deb 硬依赖不是 ffmpeg + pipewire"
               printf '%s\n' "$ctrl"; exit 1
             fi
-            if ! grep -qx 'Recommends: mpv' <<< "$ctrl"; then
-              echo "::error::${deb_arch} deb 弱依赖不是 Recommends: mpv"
+            if ! grep -qx 'Suggests: mpv' <<< "$ctrl"; then
+              echo "::error::${deb_arch} deb 弱依赖不是 Suggests: mpv"
+              printf '%s\n' "$ctrl"; exit 1
+            fi
+            if grep -q '^Recommends:' <<< "$ctrl"; then
+              echo "::error::${deb_arch} deb 不应再带 Recommends"
               printf '%s\n' "$ctrl"; exit 1
             fi
             if ! grep -qx "Architecture: ${deb_arch}" <<< "$ctrl"; then
@@ -1108,9 +1119,13 @@ jobs:
           if [ "$req" != 'ffmpeg,pipewire' ]; then
             echo "::error::rpm 硬依赖不是 ffmpeg + pipewire：$req"; exit 1
           fi
+          sug=$(rpm -qp --suggests "$rpm" | sort | paste -sd, -)
+          if [ "$sug" != 'mpv' ]; then
+            echo "::error::rpm 弱依赖不是 Suggests: mpv：$sug"; exit 1
+          fi
           rec=$(rpm -qp --recommends "$rpm" | sort | paste -sd, -)
-          if [ "$rec" != 'mpv' ]; then
-            echo "::error::rpm 弱依赖不是 Recommends: mpv：$rec"; exit 1
+          if [ -n "$rec" ]; then
+            echo "::error::rpm 不应再带 Recommends：$rec"; exit 1
           fi
           if ! rpm -qpl "$rpm" | grep -xF '/usr/share/metainfo/red.0w0.quaver.metainfo.xml' >/dev/null; then
             echo "::error::rpm 缺少 AppStream Metainfo"; exit 1
