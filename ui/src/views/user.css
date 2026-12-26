@@ -1,0 +1,8 @@
+/* 个人信息浮窗样式（随浮窗模块懒加载，不占首屏 style.css 的 84KB 入口预算） */
+
+/* 已关注歌手入口：身份徽章下方的文字行，无框透明底，悬停给底色反馈 */
+.user-follow-btn {
+  margin-top: 6px; padding: 4px 10px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--ink2); font-size: 12.5px; line-height: 1.4; cursor: pointer;
+}
+.user-follow-btn:hover { background: var(--row-hover); color: var(--acc); }

@@ -37,6 +37,7 @@ const loaders = {
   "/toplist": () => import("./toplist").then((m) => m.default),
   "/singer": () => import("./singer").then((m) => m.default),
   "/singer-albums": () => import("./singer-albums").then((m) => m.default),
+  "/follow-singers": () => import("./follow-singers.ts").then((m) => m.default),
   "/album": () => import("./album").then((m) => m.default),
   "/settings": () => import("./settings").then((m) => m.default),
   "/log": () => import("./log").then((m) => m.default),
