@@ -226,6 +226,50 @@ ok("空态文案整体隐去（「登录后可见歌单」在 48px 里排不下�
 ok("缩态歌单列与头像/导航图标共用中轴：滚动槽左右对称（右侧独槽会让居中的行整列左偏 3px）",
   /body\.side-collapsed \.playlists \{[^}]*scrollbar-gutter:\s*stable both-edges/.test(css));
 
+// ⑤.b 缩态「＋ 新建歌单」入口：只给默认菜单栏态 + 缩回态补一颗，展开态仍走标题行那颗 .pl-add
+const rspBody = shell.slice(shell.indexOf("function renderSidebarPlaylists"), shell.indexOf("export function repaintSidebarPlaylists"));
+
+ok("缩态新建按钮与 .pl-add 共用同一构建器（点击同走 createPlaylistFlow）",
+  /const makeAddBtn = \(className: string\) => \{/.test(rspBody)
+  && /const addBtn = makeAddBtn\("pl-add"\);\s*const addBtnCollapsed = makeAddBtn\("pl-add-collapsed"\);/.test(rspBody)
+  && /btn\.title = "新建歌单"/.test(rspBody)
+  && /btn\.setAttribute\("aria-label", "新建歌单"\)/.test(rspBody)
+  && /btn\.innerHTML = icons\.plus/.test(rspBody)
+  && /void playlistMenu\(\)\.then\(\(m\) => m\.createPlaylistFlow\(\)\);/.test(rspBody));
+
+ok("缩态按钮插在「我创建的歌单」标题行之后、条目之前（always 空列表也保留）",
+  /if \(opts\?\.afterHead\) box\.append\(opts\.afterHead\);/.test(rspBody)
+  && rspBody.indexOf("box.append(head)") < rspBody.indexOf("box.append(opts.afterHead)")
+  && rspBody.indexOf("box.append(opts.afterHead)") < rspBody.indexOf("for (const x of list) box.append(plItem")
+  && /always: true, action: addBtn, afterHead: addBtnCollapsed/.test(rspBody));
+
+ok("缩态新建按钮只在 renderSidebarPlaylists（登录后）创建，未登录占位不会长出它",
+  !/pl-add-collapsed/.test(shell.replace(rspBody, ""))
+  && /class="pl-empty"/.test(shell));
+
+const colAdd = ruleBody(/\.pl-add-collapsed \{([^}]*)\}/);
+
+ok("展开态隐藏缩态新建按钮（基础规则 display:none）",
+  /display: none/.test(colAdd));
+
+ok("缩态新建按钮不参与 .playlists 的 flex 收缩（歌单溢出时不被压成 32×16）",
+  /flex: 0 0 auto/.test(colAdd));
+
+ok("缩态显示新建按钮：居中、32px 见方，与 .pl 封面列对齐",
+  /display: grid/.test(ruleBody(/body\.side-collapsed \.pl-add-collapsed \{([^}]*)\}/))
+  && /width: 32px/.test(colAdd) && /height: 32px/.test(colAdd)
+  && /margin: \d+px auto/.test(colAdd)
+  && /width: 32px/.test(ruleBody(/\.pl \.thumb \{([^}]*)\}/)));
+
+ok("缩态新建按钮只用现有颜色令牌（--idx / --ink / --hover），不写死颜色",
+  /color: var\(--idx\)/.test(colAdd)
+  && /background: transparent/.test(colAdd)
+  && /\.pl-add-collapsed:hover \{[^}]*color: var\(--ink\)[^}]*background: var\(--hover\)/.test(css.replace(/\s+/g, " ")));
+
+ok("简洁模式无需单独处理：按钮在 .playlists 内随整块隐藏，不另写覆盖规则",
+  /body\[data-playlist-mode="collection"\] \.playlists, body\[data-playlist-mode="collection"\] \.sep \{ display: none; \}/.test(cssFlat)
+  && !/body\[data-playlist-mode="collection"\][^{]*\.pl-add-collapsed/.test(cssFlat));
+
 // 过渡：宽度类走同一条曲线；.nav a / .pl 的 gap/padding 必须并进它们自己的声明
 const mergeBlock = css.match(/\.sidebar, \.user, \.user-meta[\s\S]*?\{([^}]*)\}/)?.[1].replace(/\s+/g, " ") ?? "";
 

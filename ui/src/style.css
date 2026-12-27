@@ -384,8 +384,9 @@ body.side-collapsed {
 
 /* 分组标题行右侧容器：新建动作（＋）+ 计数，展开态贴在标题右边、数字旁。 */
 .pl-group-right { display: inline-flex; align-items: center; gap: 7px; }
-/* 「＋ 新建歌单」小图标按钮：弱样式贴在分组计数旁，悬停才点亮，不单独占一行。
-   缩态随 .pl-group > * 一起隐藏（分组标题退化成虚线；缩态新建走展开态或歌单集合页入口）。 */
+/* 「＋ 新建歌单」小图标按钮（展开态）：弱样式贴在分组计数旁，悬停才点亮，不单独占一行。
+   缩态下 .pl-group 整行收成 0 高度且 > * 全部隐藏，这颗随之消失；缩态改用下面那颗
+   .pl-add-collapsed（在标题行之后单独占一行、与 32px 封面同轴）。 */
 .pl-add {
   display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0;
   border: 0; border-radius: 6px; background: transparent; color: var(--idx);
@@ -393,6 +394,18 @@ body.side-collapsed {
 }
 .pl-add svg { width: 14px; height: 14px; }
 .pl-add:hover { color: var(--ink); background: var(--hover); }
+/* 「＋ 新建歌单」缩态入口：展开态隐藏，缩态才显形。与 .pl 封面同为 32px 见方并居中，
+   这样 48px 可用宽里按钮和封面列共用一条中轴；颜色沿用 --idx / --ink / --hover 令牌。
+   flex: 0 0 auto 必须留着：.playlists 是纵向 flex 容器，歌单多到溢出时子项默认可收缩，
+   而本按钮的 min-content 只有内部 svg 的 16px（不像 .pl 有 min-height:40px 兜底），
+   会被压成 32×16 的扁条。 */
+.pl-add-collapsed {
+  display: none; flex: 0 0 auto; width: 32px; height: 32px; margin: 4px auto; padding: 0;
+  place-items: center; border: 0; border-radius: 8px; background: transparent;
+  color: var(--idx); cursor: pointer; line-height: 0;
+}
+.pl-add-collapsed svg { width: 16px; height: 16px; }
+.pl-add-collapsed:hover { color: var(--ink); background: var(--hover); }
 /* 自建组为空时的提示（仍保留分组标题与 ＋）；缩态随 .pl-empty 口径隐去文字。 */
 .pl-group-empty { padding: 2px 7px 6px; font-size: 11.5px; }
 
@@ -409,7 +422,7 @@ body.side-collapsed {
 .side-btn svg { transition: transform .24s cubic-bezier(.22,.61,.36,1); }
 
 /* —— 侧栏缩回（body.side-collapsed）：216px → 64px ——
-   缩态只保留头像、导航图标、歌单封面（.thumb）与底部两颗按钮：昵称/徽章/导航文字/歌单名
+   缩态只保留头像、导航图标、歌单封面（.thumb）、缩态新建歌单按钮与底部两颗按钮：昵称/徽章/导航文字/歌单名
    一律 max-width→0 收掉，分组标题退化成一条虚线分隔，条目与按钮改居中排布。
    状态由 prefs.applySidebar 挂到 body 上（与 applyDecor 的 body.ssd 同一套路），
    这里只描述外观，不再由模块互相找节点。 */
@@ -443,6 +456,8 @@ body.side-collapsed .playlists { scrollbar-gutter: stable both-edges; }
 /* 缩态滚动条一并收细：10px 的槽在 64px 宽的栏里太占地方 */
 body.side-collapsed .playlists::-webkit-scrollbar { width: 6px; }
 body.side-collapsed .playlists::-webkit-scrollbar-thumb { border-width: 2px; }
+/* 缩态下展开态的 .pl-add 随 .pl-group > * 隐藏，这里把独立那颗放出来（仍居中于封面列） */
+body.side-collapsed .pl-add-collapsed { display: grid; }
 body.side-collapsed .side-foot { flex-direction: column; justify-content: center; gap: 2px; }
 body.side-collapsed .side-btn svg { transform: rotate(180deg); }
 
