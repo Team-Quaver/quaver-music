@@ -1498,9 +1498,13 @@ html[data-menu-glass="off"] .np-qpill { background: #14171f; border-color: #ffff
 .np-comment:hover { background: #ffffff1f; color: #fff; }
 .np-comment-badge {
   position: absolute; top: -3px; right: -3px; min-width: 15px; height: 15px; padding: 0 4px;
-  box-sizing: border-box; border-radius: 999px; background: #fa3e3e; color: #fff;
+  box-sizing: border-box; border-radius: 999px; color: #fff;
+  /* 深色玻璃小胶囊：色锚同本页 .np 的深色表面，但角标没有 backdrop 模糊且压在封面染色上，
+     底色取近乎不透明的深灰，配 1px 浅描边与轻微外阴影，亮 / 暗封面上轮廓和数字都清楚。 */
+  border: 1px solid rgba(255, 255, 255, .28); background: rgba(16, 19, 28, .92);
   font-size: 9.5px; font-weight: 700; line-height: 15px; text-align: center;
-  pointer-events: none; box-shadow: 0 0 0 1.5px rgb(0 0 0 / .35);
+  pointer-events: none;
+  box-shadow: inset 0 1px 0 var(--menu-edge), 0 1px 2px rgba(0, 0, 0, .35);
 }
 .np-comment-badge[hidden] { display: none; }
 .np-menu {
