@@ -537,20 +537,29 @@ function renderSidebarPlaylists(box: HTMLElement) {
   const sparkGroups = sparkleSonglistGroups().map((g) => ({ label: g.label, items: g.items() }));
   box.innerHTML = "";
 
-  // 「＋ 新建歌单」动作：放进「我创建的歌单」分组标题行右侧、计数旁（展开态）。
-  // 每次重画都随 head 重建、监听器不跨重画残留；点击走与集合页同一浮窗流程，创建成功后
-  // 数据层 emit，由 bootSidebar 挂的 onMySonglistsChange 订阅回源并重画本侧栏。
-  const addBtn = document.createElement("button");
-  addBtn.type = "button";
-  addBtn.className = "pl-add";
-  addBtn.title = "新建歌单";
-  addBtn.setAttribute("aria-label", "新建歌单");
-  addBtn.innerHTML = icons.plus;
-  addBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    // createPlaylistFlow 内部已处理浮窗/创建/toast；成功后 emit 订阅负责刷新，这里不手动重拉。
-    void playlistMenu().then((m) => m.createPlaylistFlow());
-  });
+  // 「＋ 新建歌单」动作有两处落点、共用同一套行为：展开态挂在「我创建的歌单」标题行右侧、
+  // 计数旁（.pl-add，随 .pl-group > * 一起在缩态隐藏）；缩态则在标题行下方单独放一颗
+  // 32px 见方的 .pl-add-collapsed，与封面列同轴（展开态隐藏），因为缩态下标题行整行被收掉，
+  // 不放这一颗就没有任何新建入口。每次重画都重建、监听器不跨重画残留；点击走与集合页同一
+  // 浮窗流程，创建成功后数据层 emit，由 bootSidebar 挂的 onMySonglistsChange 订阅回源并重画本侧栏。
+  const makeAddBtn = (className: string) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = className;
+    btn.title = "新建歌单";
+    btn.setAttribute("aria-label", "新建歌单");
+    btn.innerHTML = icons.plus;
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      // createPlaylistFlow 内部已处理浮窗/创建/toast；成功后 emit 订阅负责刷新，这里不手动重拉。
+      void playlistMenu().then((m) => m.createPlaylistFlow());
+    });
+
+    return btn;
+  };
+
+  const addBtn = makeAddBtn("pl-add");
+  const addBtnCollapsed = makeAddBtn("pl-add-collapsed");
 
   // 通用分组：label 在左，右侧动作 + 计数。always=true 时空列表也保留标题行（自建组删光后
   // 分割线下方仍要有「我创建的歌单」标题、计数 0 与「＋」入口）；action 仅自建组传。
@@ -559,7 +568,7 @@ function renderSidebarPlaylists(box: HTMLElement) {
     list: (PlaylistMenuTarget | FavPlaylist)[],
     sub: (x: Partial<FavPlaylist>) => string,
     menu?: PlaylistMenuOptions,
-    opts?: { always?: boolean; action?: HTMLElement; emptyHint?: string },
+    opts?: { always?: boolean; action?: HTMLElement; afterHead?: HTMLElement; emptyHint?: string },
   ) => {
     if (!list.length && !opts?.always) return;
 
@@ -582,6 +591,10 @@ function renderSidebarPlaylists(box: HTMLElement) {
     right.append(cnt);
     head.append(right);
     box.append(head);
+
+    // afterHead 紧跟标题行、在条目之前：缩态新建按钮要落在「我创建的歌单」团顶部，
+    // 且不受 always 空列表分支影响（删光歌单时标题行下方仍保留它）。
+    if (opts?.afterHead) box.append(opts.afterHead);
 
     if (!list.length) {
       if (opts?.emptyHint) {
@@ -624,7 +637,7 @@ function renderSidebarPlaylists(box: HTMLElement) {
 
       renderSidebarPlaylists(box);
     },
-  }, { always: true, action: addBtn, emptyHint: "还没有歌单，点 ＋ 新建" });
+  }, { always: true, action: addBtn, afterHead: addBtnCollapsed, emptyHint: "还没有歌单，点 ＋ 新建" });
   // 收藏歌单取消收藏后由 favs 订阅重画（bootSidebar 已挂监听），这里不用回调
   group("收藏的歌单", favs ?? [], (x) => (x.nickname ? `${x.nickname} 创建` : ""), { kind: "fav" });
 
