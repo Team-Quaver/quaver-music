@@ -1,13 +1,15 @@
 // Quaver — 账号侧数据热更新（手机/网页改了收藏，桌面端不必重启）
 //
-// 收藏歌单与「我喜欢」都是进程内缓存：本机写入有即时广播，但他端写入只有服务端知道。
+// 收藏歌单、关注歌手与「我喜欢」都是进程内缓存：本机写入有即时广播，但他端写入只有服务端知道。
 // 这里在窗口重新可见/获得焦点时主动对账，并在前台每 30s 探一次：
 //   · 收藏歌单量小，直接整表回源；
+//   · 关注歌手列表有 5 页上限封顶，跟收藏歌单同节奏整表回源（内容没变不广播，不另加节流）；
 //   · 「我喜欢」先拉 20 首的头部窗口 + total 做指纹，真变了才整单重载，避免每分钟搬几百 KB。
 import { player } from "../player";
 import { loadFavSonglists } from "./favs";
 import { api, ApiError, resetQualityForAccount } from "./api";
 import { resetFavSonglists } from "./favs";
+import { loadFollowedSingers, resetFollowedSingers } from "./follows.ts";
 import { resetSidebarUser } from "../shell";
 import { invalidateCloudLibrary } from "./cloud";
 import { clearHistory } from "./history.ts";
@@ -41,8 +43,9 @@ async function refresh(reason: "wake" | "poll" | "manual"): Promise<void> {
   } catch (e: unknown) {
     if (e instanceof ApiError && e.status === 401) {
       // sidecar 已清本地凭证并交接 null 给主进程。先清账号态 UI 缓存再跳转，
-      // 否则头像/侧栏歌单会带着上一个账号的数据残留在登录页旁边。
+      // 否则头像/侧栏歌单/关注态会带着上一个账号的数据残留在登录页旁边。
       resetFavSonglists();
+      resetFollowedSingers();
       invalidateCloudLibrary();
       clearHistory();
       stopAccountSync();
@@ -58,9 +61,10 @@ async function refresh(reason: "wake" | "poll" | "manual"): Promise<void> {
   if (inflight) return inflight;
   lastAttemptAt = now;
   inflight = (async () => {
-    // 两个来源独立降级：收藏歌单失败不能挡住我喜欢，反之亦然。
+    // 三个来源独立降级：任一失败都不能挡住另外两路。
     await Promise.allSettled([
       loadFavSonglists(true),
+      loadFollowedSingers(true),
       player.refreshLovedFromRemote(),
     ]);
   })();

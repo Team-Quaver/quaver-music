@@ -3,9 +3,14 @@
 // 原「我的」独立页面（/user）改为挂在头像旁的浮窗：头像、昵称、徽章、UID 与会员卡
 // 沿用同一份数据口径（/user/me + /user/vip，见 lib/vip.ts），退出登录按钮固定在浮窗右上角。
 // 登录页（views/login.ts）与未登录态侧栏不受影响。
+import "./user.css";
 import { api, escHtml, identityBadges, resetQualityForAccount } from "../lib/api";
 import { vipCardHtml, watchVip } from "../lib/vip.ts";
 import { resetFavSonglists } from "../lib/favs";
+import {
+  followedSingers, isFollowedSingersLoaded, isFollowedSingersTruncated,
+  loadFollowedSingers, onFollowedSingersChange, resetFollowedSingers,
+} from "../lib/follows.ts";
 import { clearHistory } from "../lib/history.ts";
 import { stopAccountSync } from "../lib/account-sync";
 import { resetSidebarUser } from "../shell";
@@ -161,6 +166,7 @@ async function loadProfile(pop: HTMLElement, token: number) {
         <div class="avatar-big">${avatar ? `<img src="${escHtml(avatar)}" alt=""/>` : ""}</div>
         <h2 style="margin:12px 0 4px">${escHtml(base.name)}</h2>
         <div class="badges" style="justify-content:center">${identityBadges(home, vip)}</div>
+        <button id="follow-singers-entry" class="user-follow-btn" type="button">已关注歌手 …</button>
         <p class="muted">UID: ${escHtml(base.encrypted_uin ?? "")}</p>
         ${vipCardHtml(vip)}
       </div>`;
@@ -183,6 +189,51 @@ async function loadProfile(pop: HTMLElement, token: number) {
       }
     });
 
+    // 「已关注歌手 N」：后端没有单独总数接口，N 取自 lib/follows 缓存长度；被 5 页上限截断显示 N+。
+    // 拉取失败仍可点进关注歌手页（那边有错误说明与重试），这里只隐去数字，不拿假 0 冒充。
+    const followBtn = pop.querySelector<HTMLButtonElement>("#follow-singers-entry")!;
+    let followFailed = false;
+
+    const paintFollow = () => {
+      if (!isFollowedSingersLoaded()) {
+        followBtn.textContent = followFailed ? "已关注歌手" : "已关注歌手 …";
+
+        return;
+      }
+
+      const n = followedSingers().length;
+
+      followBtn.textContent = `已关注歌手 ${n}${isFollowedSingersTruncated() ? "+" : ""}`;
+    };
+
+    paintFollow();
+
+    const offFollows = onFollowedSingersChange(() => {
+      followFailed = false;
+      paintFollow();
+    });
+
+    const prevCleanup = cleanupListeners;
+
+    cleanupListeners = () => {
+      prevCleanup?.();
+      offFollows();
+    };
+
+    // 跨页时浮窗自己监听了 hashchange 收起；已在目标页时改 hash 不触发事件，直接收起免得留在原地
+    followBtn.onclick = () => {
+      if (location.hash === "#/follow-singers") closeUserPopover();
+      else location.hash = "#/follow-singers";
+    };
+
+    if (!isFollowedSingersLoaded()) {
+      loadFollowedSingers().catch(() => {
+        if (panel !== pop || token !== openGen) return;
+        followFailed = true;
+        paintFollow();
+      });
+    }
+
     const btn = pop.querySelector<HTMLButtonElement>("#logout")!;
 
     btn.onclick = async () => {
@@ -196,6 +247,7 @@ async function loadProfile(pop: HTMLElement, token: number) {
       player.clearForLogout();
       clearHistory();
       resetFavSonglists();
+      resetFollowedSingers();
       stopAccountSync();
       resetSidebarUser();
       // 离场动画与登出请求并行：动画短、请求可能慢，两个都不许把跳转卡住。
