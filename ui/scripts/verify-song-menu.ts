@@ -113,9 +113,23 @@ ok("菜单: 复制走 clipboard 封装", has(src.menu, "copyText("));
 
 // 播放条封面右键菜单：与正在播放页的 ⋮ 同类，但复用歌曲行同一套自绘面板（openMenuAt）。
 // 正在播放页的 `.np-menu` 是另一套 DOM，不在这里复用。
-for (const label of ["跳转歌手", "跳转专辑", "跳转至歌单", "复制", "复制歌名", "同名搜索"]) {
-  ok(`封面右键菜单项「${label}」存在`, has(src.menu, `label: "${label}"`));
+const coverMenuCode = noComments(src.menu.split("export function openPlayerCoverMenu")[1]?.split("export function openSongMenu")[0] ?? "");
+
+for (const label of ["跳转歌手", "跳转专辑", "跳转至歌单", "加入歌单", "复制", "复制歌名", "同名搜索"]) {
+  ok(`封面右键菜单项「${label}」存在`, has(src.menu, `label: "${label}"`) && (label !== "加入歌单" || has(coverMenuCode, `label: "${label}"`)));
 }
+
+ok("封面右键: 加入歌单复用歌曲行 playlistItems（不复制实现，共用 playlists 数据层）",
+  re(coverMenuCode, /label: "加入歌单",\s*sub: \(\) => playlistItems\(\{ song,/)
+  && !has(coverMenuCode, "createSonglist(") && !has(coverMenuCode, "addSongToSonglist(")
+  && has(src.menu, "addSongToSonglist(target, ctx.song)") && has(src.menu, "addSongToSonglist(p, ctx.song)"));
+
+ok("封面右键: 加入歌单对本地曲/微云直链隐藏（与歌曲行一致）",
+  re(coverMenuCode, /if \(!local && !direct\) \{\s*items\.push\(\{ label: "加入歌单"/));
+
+ok("封面右键: 打开菜单预热 loadMySonglists（对齐 openSongMenu）",
+  re(coverMenuCode, /void loadMySonglists\(\)\.catch\(\(\) => \{\}\);[\s\S]{0,80}openMenuAt\(x, y, items, anchor\)/)
+  && re(src.menu, /export function openSongMenu[\s\S]{0,300}void loadMySonglists\(\)\.catch\(\(\) => \{\}\);/));
 
 ok("封面右键: 多歌手才展开子菜单（单歌手直接跳）",
   re(src.menu, /singers\.length === 1[\s\S]{0,500}label: "跳转歌手"[\s\S]{0,800}singers\.length > 1[\s\S]{0,240}sub: \(\) => artistItems\(song\)/));

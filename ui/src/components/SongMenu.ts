@@ -711,10 +711,11 @@ function buildItems(ctx: SongMenuContext): MenuItem[] {
   return items;
 }
 
-/** 播放条封面右键菜单：当前曲的快捷跳转 / 复制 / 同名搜索。
+/** 播放条封面右键菜单：当前曲的快捷跳转 / 加入歌单 / 歌曲评论 / 复制 / 同名搜索。
  *
  *  面板复用 openMenuAt（与歌曲行右键同一套自绘层：body 常驻、视口钳制、关闭时机齐全），
- *  只放「以当前曲为中心」的动作，不含队列写入（插队 / 加入歌单）与歌单删除。
+ *  以「以当前曲为中心」的动作为主，外加与歌曲行一致的「加入歌单」（复用 playlistItems，
+ *  本地曲 / 微云直链不显示）；不含队列插队与歌单删除。
  *  「跳转至歌单」的来源是 player.currentSource（逐首记录：队列来源 + 插队曲自己的插入页；
  *  真实的歌单 / 虚拟歌单 / 搜索 / 本地 / 网盘都在入队时记下）；
  *  正在播放页展开时先收起它再跳 —— 它是铺满全窗的常驻层，只在底下换路由仍会盖在最上面。 */
@@ -767,6 +768,11 @@ export function openPlayerCoverMenu(x: number, y: number, song: any, anchor?: HT
     disabled: !source,
     run: () => { if (source) jump(source); },
   });
+
+  // 加入歌单是 QQ 在线歌单概念：本地/微云直链曲目没有这条通路（与歌曲行右键同一条件）
+  if (!local && !direct) {
+    items.push({ label: "加入歌单", sub: () => playlistItems({ song, list: [], index: -1 }) });
+  }
 
   // 歌曲评论：走带控制 / 正在播放页封面右键同源。播放来源取当前曲的队列来源。
   if (!local && !direct) {
@@ -831,6 +837,7 @@ export function openPlayerCoverMenu(x: number, y: number, song: any, anchor?: HT
     run: () => { jump(`#/search?keyword=${encodeURIComponent(stripEm(song.name) || name)}`); },
   });
 
+  void loadMySonglists().catch(() => {}); // 预热：悬停到「加入歌单」时列表多半已就绪（对齐 openSongMenu）
   openMenuAt(x, y, items, anchor);
 }
 
