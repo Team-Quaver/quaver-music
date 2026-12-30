@@ -828,7 +828,6 @@ body:not(.ssd) .content-top::before, body:not(.ssd) .content-top::after { flex-b
 }
 .chip:hover { border-color: var(--cvg-accent, var(--acc)); color: var(--cvg-accent, var(--acc)); }
 .card .art.round { border-radius: 50%; }
-.more-bar { display: flex; justify-content: center; margin: 18px 0 4px; }
 /* —— 搜索页分页栏：胶囊页码（.pg-btn 与 .chip 同语言），当前页走高亮描边 —— */
 .pager { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 6px; margin: 18px 0 4px; }
 .pg-btn {
@@ -976,11 +975,8 @@ body:not(.ssd) .content-top::before, body:not(.ssd) .content-top::after { flex-b
 .fav-btn:disabled { opacity: .6; cursor: default; }
 .fav-btn.failed { border-color: #d33; color: #e66; }
 html:not([data-theme="dark"]) .fav-btn.failed { background: #fdecec; border-color: #f3b4b4; color: #c62828; }
-/* 歌手页分区标题（热门歌曲/最新发布/专辑）：比信息头大名字小一档 */
-.sec-title { margin: 22px 0 10px; font-size: 16px; font-weight: 800; color: var(--ink); }
 /* 分区标题行（标题在左，统计等信息在右，如歌手页专辑区） */
 .sec-row { display: flex; align-items: baseline; justify-content: space-between; margin: 22px 0 10px; }
-.sec-row .sec-title { margin: 0; }
 
 /* —— 下翻吸顶：单行紧凑条（歌单/歌手页）与吸顶页头（首页/每日30首/我喜欢/猜你喜欢） ——
    条挂在 .route（滚动容器）里用 position:sticky 贴顶；占位就是原来那一行（工具条/标签行/标题行），
