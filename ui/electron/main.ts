@@ -33,7 +33,7 @@ import { trayIconPath, trayIconSize } from "./tray-icon.ts";
 // 托盘菜单的曲目标题行：成型 + 按显示列宽截断（纯逻辑，见模块头 —— 原生菜单不折行，长歌名会撑宽菜单）
 import { trayTitleLine } from "./tray-title.ts";
 // 启动闪屏：sidecar/服务端就绪前的空窗期由它顶着（模块头有完整时序说明）
-import { dismissSplash, loadSplash } from "./splash.ts";
+import { dismissSplash, loadSplash, sealSplashHistory } from "./splash.ts";
 // 应用页面的 CSP：主进程给本机 origin 的响应统一贴头（策略文本与理由见 csp.ts 模块头）
 import { installAppCsp } from "./csp.ts";
 import { installStreamGuard } from "./stream-guard.ts";
@@ -309,6 +309,8 @@ let cachedUrl: string | null = null; // preview 服务器只起一次；CSD/SSD 
 
 // 应用页真实基地址（含 QUAVER_URL 覆盖）：桌面歌词窗加载同源页要用它，createWindow 里每次导航前刷新
 let appUrl: string | null = null;
+// 闪屏→应用交接是否已完成（data: 兜底门控）：appUrl 在 dismissSplash 之前就赋值了，不能拿它当门控
+let splashHandoffDone = false;
 
 // 桌面歌词控制器：whenReady 里构造（IPC 注册 + 平台判据），boot 由 createWindow 尾部触发
 let desktopLyrics: DesktopLyricsController | null = null;
@@ -887,6 +889,13 @@ async function createWindow() {
     if ((win?.webContents.getURL() ?? "").startsWith("data:")) return;
     log("[quaver] page loaded OK");
   });
+  // 兜底：交接完成后主窗若又落到 data: 顶层页（任何将来漏进来的回退），立刻拉回应用，绝不停在闪屏。
+  // 只处理 data:，loadURL(appUrl) 的目标是 http(s) 应用页，不会自循环。
+  win.webContents.on("did-navigate", (_e, navUrl) => {
+    if (!splashHandoffDone || !navUrl.startsWith("data:")) return;
+    log("[quaver] 交接后主窗落回 data: 页面，拉回应用:", appUrl);
+    if (appUrl) win?.loadURL(appUrl);
+  });
   // -3 = ERR_ABORTED：闪屏→应用的导航会主动掐掉上一帧的在途加载，属正常时序，不是故障
   win.webContents.on("did-fail-load", (_e, code, desc) => { if (code !== -3) log("[quaver] load FAIL", code, desc); });
   win.on("close", (e) => {
@@ -922,7 +931,10 @@ async function createWindow() {
       ],
       log,
     });
+    // 冷启动才封历史：应用页提交时把闪屏那格从历史栈清掉（一次性，warmBoot 无闪屏格不挂）
+    sealSplashHistory(win);
   }
+  splashHandoffDone = false;
 
   // —— ② 慢路径（闪屏全程在画面顶上）：sidecar 健康 + 服务端就绪 ——
   let url = cachedUrl;
@@ -1022,6 +1034,7 @@ async function createWindow() {
   log("[quaver] loading", url);
   appUrl = url; // 桌面歌词窗加载同源页的基地址（warmBoot/重建/QUAVER_URL 各路径都在这条尾线上）
   await dismissSplash(win);
+  splashHandoffDone = true;
   win.loadURL(url);
 
   // 磁盘上开着桌面歌词 → 主窗导航发起后即可拉起覆盖层（不等主窗加载完：数据桥自己会补发缓存）

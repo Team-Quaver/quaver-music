@@ -127,6 +127,11 @@ sidecar 健康检查（最长 15s）与服务端就绪在后台进行；闪屏�
 - **闪屏绝不阻断启动**：模板/素材/拼装任一失败 = 记日志跳过；图标缺失 = 仅字标降级。
   `did-finish-load` 按 `data:` 分流（闪屏不算应用加载完成）；`did-fail-load` 忽略 `-3`
   （闪屏→应用的导航掐掉上一帧在途加载属正常时序）。
+- **历史栈封底与兜底**：闪屏 `data:` 页本是历史栈第一格，鼠标返回键回到底会重播闪屏且无人带回应用，
+  因此冷启动交接挂一次性 `did-navigate`（`sealSplashHistory`），应用页提交那一刻 `navigationHistory.clear()`
+  清掉闪屏格并立即摘除监听（不常驻，登录整页压栈与应用内 hash 返回不受影响；warmBoot 无闪屏格不挂）。
+  交接完成后（模块级 `splashHandoffDone` 门控，紧贴应用 `loadURL` 前置位）若主窗仍落到 `data:` 顶层页，
+  兜底立即记日志并 `win.loadURL(appUrl)` 拉回应用，绝不停在闪屏。
 - 验证：`node scripts/verify-splash.ts`（已进 `verify:static`）。
 
 ## 歌词引擎（AMLL 内置）· 辅助行 · QRCKana 振假名

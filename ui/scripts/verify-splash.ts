@@ -9,6 +9,9 @@
 //   • 接线护栏（源码正则）：闪屏是**主窗口自身的同窗覆盖层**（不是独立小窗）——建窗与
 //     loadSplash 必须先于 sidecar 慢路径，dismissSplash 必须先于应用导航；冷启动才放闪屏
 //     （warmBoot 门控）；did-finish-load 按 data: 分流；splash.ts 不得值导入 electron。
+//   • 历史栈封底与兜底（防鼠标返回键回退到 data: 闪屏重播卡死）：冷启动交接时一次性
+//     did-navigate 封历史（navigationHistory.clear() 后立即 removeListener，不常驻、不动 warmBoot）；
+//     交接完成后（splashHandoffDone 门控）主窗落回 data: 顶层页时拉回 appUrl 的兜底。
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -162,6 +165,52 @@ check("收场：压 MIN → 页面淡出 → 导航接管（executeJavaScript cl
 
 check("闪屏失败只记账不抛（模板/拼装失败 = 跳过，启动主链不受影响）",
   splashTs.includes("跳过闪屏") && splashTs.includes("catch (e)"));
+
+// ——— 7. 历史栈封底与兜底护栏（防鼠标返回键回退到闪屏卡死） ———
+section("封历史（冷启动一次性）与交接后 data: 兜底");
+
+const warmBootIdx = mainTs.indexOf("if (!warmBoot) {");
+const sealCallIdx = mainTs.indexOf("sealSplashHistory(win);");
+const sealFnIdx = splashTs.indexOf("export function sealSplashHistory(");
+const sealBody = sealFnIdx >= 0 ? splashTs.slice(sealFnIdx) : "";
+const dismissFnBody = (() => {
+  const i = splashTs.indexOf("export async function dismissSplash(");
+  return i >= 0 ? splashTs.slice(i, sealFnIdx > i ? sealFnIdx : undefined) : "";
+})();
+
+check("main.ts 导入并只在冷启动 !warmBoot 分支调 sealSplashHistory（loadSplash 之后、应用导航前）",
+  mainTs.includes('import { dismissSplash, loadSplash, sealSplashHistory } from "./splash.ts";')
+  && warmBootIdx >= 0 && sealCallIdx > mainTs.indexOf("loadSplash(win, {") && sealCallIdx < mainTs.indexOf("\n  splashHandoffDone = false;")
+  && mainTs.indexOf("sealSplashHistory(win)") === sealCallIdx && sealCallIdx < navIdx);
+
+check("sealSplashHistory 用主框架 did-navigate（非 data:）一次性触发 navigationHistory.clear() 并摘除自身",
+  sealBody.includes('url.startsWith("data:")')
+  && sealBody.includes('navigationHistory.clear()')
+  && sealBody.includes('wc.removeListener("did-navigate", onDidNavigate)')
+  && sealBody.includes('wc.on("did-navigate", onDidNavigate)')
+  && sealBody.indexOf('url.startsWith("data:")') < sealBody.indexOf("navigationHistory.clear()")
+  && sealBody.indexOf("navigationHistory.clear()") < sealBody.indexOf('removeListener("did-navigate"'));
+
+check("封历史不放在 dismissSplash 里，main.ts 无常驻 clear()，splash.ts 全局只有这一处 clear",
+  !dismissFnBody.includes("clear()") && !mainTs.includes("navigationHistory.clear()")
+  && splashTs.split("navigationHistory.clear()").length === 2);
+
+const flagFalseIdx = mainTs.indexOf("splashHandoffDone = false;");
+const flagTrueIdx = mainTs.indexOf("splashHandoffDone = true;");
+const fallbackIdx = mainTs.indexOf('win.webContents.on("did-navigate"');
+const fallbackSeg = fallbackIdx >= 0 ? mainTs.slice(fallbackIdx, fallbackIdx + 400) : "";
+
+check("交接后 data: 兜底：监听 did-navigate，由 splashHandoffDone 门控 + data: 判定 + 拉回 appUrl",
+  fallbackIdx > 0 && fallbackSeg.includes("!splashHandoffDone") && fallbackSeg.includes('navUrl.startsWith("data:")')
+  && fallbackSeg.includes("log(") && fallbackSeg.includes("loadURL(appUrl)"));
+
+check("splashHandoffDone 门控时序：交接前为 false，置 true 紧贴 win.loadURL(url) 前（dismissSplash 之后）",
+  mainTs.lastIndexOf("\n  splashHandoffDone = false;") > warmBootIdx && mainTs.lastIndexOf("\n  splashHandoffDone = false;") < dismissIdx
+  && flagTrueIdx > dismissIdx && flagTrueIdx < navIdx
+  && mainTs.slice(flagTrueIdx, navIdx + "win.loadURL(url);".length).replace(/\s+/g, " ") === "splashHandoffDone = true; win.loadURL(url);");
+
+check("splash.ts 零 electron 值导入（封历史函数同样只用 type BrowserWindow）",
+  !/^import\s+\{[^}]*\}\s+from\s+["']electron["']/m.test(splashTs) && splashTs.includes('import type { BrowserWindow }'));
 
 console.log(`\n=== 汇总: ${pass} 通过 / ${fail} 失败 ===`);
 

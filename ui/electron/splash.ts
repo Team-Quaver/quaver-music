@@ -78,3 +78,20 @@ export async function dismissSplash(win: BrowserWindow): Promise<void> {
     await win.webContents.executeJavaScript('document.body.classList.add("closing")');
   } catch {} // 页面可能已被导航换掉：淡出没赶上也无妨，导航本身就是收场
 }
+
+/**
+ * 封历史（只在冷启动交接挂这一次）：闪屏 data: 页是历史栈第一格，鼠标返回键若回退到底
+ * 会重播闪屏且再无人导航回应用。应用主框架提交（did-navigate，不含 hash 的 in-page 导航）
+ * 那一刻清掉旧栈只留应用页，并立即摘除自身监听。
+ * 绝不可做成常驻：登录流程有同 origin 整页 location.href 压栈，后续返回栈不能被洗掉。
+ * 也不放在 dismissSplash() 里：那时应用页尚未提交。
+ */
+export function sealSplashHistory(win: BrowserWindow): void {
+  const wc = win.webContents;
+  const onDidNavigate = (_e: unknown, url: string) => {
+    if (url.startsWith("data:")) return;
+    wc.navigationHistory.clear();
+    wc.removeListener("did-navigate", onDidNavigate);
+  };
+  wc.on("did-navigate", onDidNavigate);
+}
